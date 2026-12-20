@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="zh-CN"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self' data: file:; script-src 'unsafe-inline'; style-src 'unsafe-inline';">
+<title>缩放与帧率实测 · FrameKite 帧鸢</title>
+<style>
+:root{color-scheme:dark;--bg:#11191b;--fg:#edf6f4;--sub:#aec1c1;--line:#334444;--accent:#79ebbf;--blue:#94cafa;--surface:#1b2629}
+*{box-sizing:border-box}body{margin:0 auto;padding:36px 28px 54px;max-width:1056px;background:var(--bg);color:var(--fg);font:15px/1.7 "Segoe UI","Microsoft YaHei UI",sans-serif;font-variant-numeric:tabular-nums}header,section{margin-bottom:28px}h1,h2,h3,p{margin:.2em 0}h1{font-size:clamp(26px,5vw,38px);line-height:1.4;font-weight:650}h2{font-size:21px;line-height:1.5}h3{font-size:18px}.eyebrow{color:var(--accent);font-weight:650;letter-spacing:.08em;font-size:13px}p,.muted,figcaption{color:var(--sub)}strong{color:var(--fg)}.row{display:flex;align-items:center;gap:10px;flex-wrap:wrap;justify-content:space-between}.tool,.sens{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.tool{padding:14px 0}.tool label{color:var(--sub)}.tool label:nth-of-type(1){color:var(--blue)}.tool label:nth-of-type(2){color:var(--accent)}select,button{border:1px solid #46585c;background:#233034;color:var(--fg);font:inherit;border-radius:10px;padding:7px 11px;cursor:pointer}select{max-width:100%}button:hover,select:hover{border-color:var(--accent)}button[aria-pressed=true]{background:var(--accent);color:var(--bg);font-weight:600}button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid #b7ddff;outline-offset:3px}figure{margin:0}.stage{background:#182127;border-radius:13px;border:1px solid var(--line);padding:12px;overflow:hidden}.frame{position:relative;max-width:100%;aspect-ratio:600/144;margin:0 auto;--split:50%;isolation:isolate}.frame img{width:100%;height:auto;display:block;position:absolute;inset:0}.front{clip-path:inset(0 calc(100% - var(--split)) 0 0)}.frame:after{content:"";position:absolute;left:var(--split);inset-block:0;width:1px;background:white;box-shadow:0 0 3px #000;pointer-events:none}.frame input{cursor:ew-resize;position:absolute;inset:0;width:100%;height:100%;margin:0;z-index:2;opacity:.01}.frame:focus-within{outline:2px solid #8ee8df}.rail{display:flex;gap:14px;align-items:center;padding:6px 0 0}.rail input{width:100%;accent-color:var(--accent)}.metrics{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-block:12px}.sample{padding:14px 18px;background:var(--surface);border-radius:12px}.sample:first-child h3{color:var(--blue)}.sample:nth-child(2) h3{color:var(--accent)}.sample p,.note{font-size:13px}.num{display:flex;gap:12px;flex-wrap:wrap;margin-top:8px}.num b{font-size:20px;font-weight:550;display:block}.num span{font-size:12px;color:var(--sub)}.num b{color:var(--fg)}.sample .num span{min-width:64px;flex:1}
+section+section{border-top:1px solid var(--line);padding-top:24px}table{border-collapse:collapse;width:100%;font-size:14px;margin:12px 0;text-align:right;white-space:nowrap}th{color:var(--sub);font-size:13px;font-weight:500}th:first-child,td:first-child{text-align:left}td,th{padding:9px 12px;border-bottom:1px solid var(--line)}td:nth-child(3){color:var(--accent);font-weight:600}.scroll{overflow-x:auto}.bar{width:34%;position:relative}.track{display:block;height:8px;background:#2b393d;border-radius:8px;overflow:hidden}.track i{display:block;height:100%;background:var(--accent)}.track:after{content:"";position:absolute;left:50%;height:20px;top:calc(50% - 10px);border-left:1px dashed white}.tag{padding:3px 10px;border-radius:9px;background:#203e34;color:var(--accent)}.muted{font-size:13px}summary{cursor:pointer;color:var(--accent)}small{display:block;color:var(--sub);font-size:13px}footer{border-top:1px solid var(--line);padding-top:14px}
+@media(max-width:690px){body{padding:20px 14px}.metrics{grid-template-columns:1fr}.tool label{width:100%;display:flex;justify-content:space-between;align-items:center}.stage{padding:5px}.bar{display:none}.num b{font-size:18px}th,td{padding:9px 6px}select{max-width:88%}}
+</style></head>
+<body>
+<header>
+<div class="eyebrow">FRAMEKITE　/　缩放实测</div>
+<h1>放大后的文字和图标清楚吗？</h1>
+<p>同一张 1920 × 1080 测试图，放大到 2560 × 1440。下方只展示 600 × 144 像素的局部。拖动分界线，能直接看出笔画和细线的区别。</p>
+</header>
+<section aria-labelledby="compare">
+<div class="row"><h2 id="compare">缩放对比</h2><div class="sens"><button id="text">小字对照</button><button id="lines">轮廓对照</button><button id="native">对照原生</button></div></div>
+<div class="tool"><label>左侧　<select id="left" aria-label="左侧算法"></select></label><button id="swap">交换</button><label>右侧　<select id="right" aria-label="右侧算法"></select></label><button id="size" aria-pressed="false">原尺寸</button></div>
+<figure><div class="stage"><div class="frame" id="frame"><img id="b" alt=""><img id="a" class="front" alt=""><input id="drag" type="range" min="0" max="100" value="50" aria-label="拖动画面对比"></div></div>
+<div class="rail"><span>A</span><input id="split" type="range" min="0" max="100" value="50" aria-label="对比分界线"><span>B</span></div>
+<figcaption class="note" id="caption">拖动图中竖线或下方滑块。按「原尺寸」以屏幕物理像素查看，窗口过窄时会等比缩小。</figcaption></figure>
+<div id="metrics" class="metrics" aria-live="polite"></div>
+<details><summary>如何理解误差和支持范围</summary>
+<p class="note">参考图是同样的文字路径、图标和斜线直接在 1440p 光栅化的结果。文字和图标用 0～255 灰度的平均绝对误差，斜线用中心位置的均方根误差。数字越低，测试区域越接近参考图。读数统一基于保存后的 RGB32 样张。这项测试无法判断动态闪烁、角色动作或输入延迟。</p>
+<p class="note">内置算法可配合外置 DLSS-G，Magpie 仅用于单独缩放，小黄鸭可单独缩放或配合 LSFG 4。所有算法都会放大已合成的文字和菜单。切换引擎请先停止当前会话。</p>
+</details>
+</section>
+<section><div class="row"><h2>LSFG 4 输出提交率</h2><span class="tag">RTX 5070　·　1440p　·　180 Hz</span></div>
+<p>2K D3D11 图案由独立渲染线程产生。游戏侧和补帧侧按各自进程的成功 DXGI Present 单独计数。</p>
+<div class="scroll"><table><thead><tr><th>原生 × 倍数</th><th>输出平均</th><th>输出 1% Low</th><th>原生 1% Low</th><th class="bar">虚线代表 180 FPS</th></tr></thead><tbody id="tbody"></tbody></table></div>
+<p class="note">每组各约 4 秒，1% Low 是最慢 1% 送帧间隔平均值的倒数。显示器仍为 180 Hz。图案没有游戏逻辑和复杂场景负载，这些数字不能证明原神实战能持续达到相同水平。</p>
+<p class="note">同机另测开源 PhyriadFG 0.6 实验版。三种调度中最好的输出 1% Low 为 101.08 和 104.34 FPS，对应原生 90 和 120。两种引擎的输出上限及计时来源不同，数据只用于筛选。</p>
+</section>
+<footer><small>本地测试记录　·　2026 年 12 月 19 日至 20 日　·　仅使用自建图案</small></footer>
+<script>
+const scores={"ls-1":[4.8753,2.7096,0.04392],"ls-3":[5.3853,3.0603,0.04044],"ls-6":[4.2061,2.0254,0.04935],"magpie-1":[3.8593,2.0874,0.03749],"magpie-2":[3.9537,2.6454,0.03983],"magpie-3":[5.3858,3.067,0.04065],"reference-1440":[0,0,0],"sample-1":[4.8843,2.9249,0.03715],"sample-2":[6.3925,5.2664,0.09944],"sample-3":[5.8605,3.9154,0.03146],"sample-4":[5.1714,3.6112,0.04291]};
+const sets={
+'sample-2':['内置 · FSR 1.0','锐化 0%，可配合外置 DLSS-G。留意文字右边和斜线的台阶。'],
+'sample-1':['内置 · Lanczos','锐化 0%，可配合外置 DLSS-G。适合作为通用对照。'],
+'sample-4':['内置 · 文字平滑','Catmull-Rom，关闭额外锐化。可配合外置 DLSS-G。'],
+'sample-3':['内置 · Anime4K','轮廓强度 30%，可配合外置 DLSS-G。'],
+'magpie-1':['Magpie · CuNNy','仅缩放。CuNNy-fast-NVL 放大 2 倍，再用 Lanczos 匹配屏幕。'],
+'magpie-2':['Magpie · FSRCNNX','仅缩放。先放大 2 倍，再匹配屏幕，线条更突出。'],
+'magpie-3':['Magpie · NIS','仅缩放。NVIDIA 空间缩放，锐化 10%。'],
+'ls-1':['小黄鸭 · LS1','均衡模式，锐化 1。支持单独缩放和配合 LSFG 4。'],
+'ls-6':['小黄鸭 · Anime4K M','M 档。在同一张图上，图标误差最低。可配合 LSFG 4。'],
+'ls-3':['小黄鸭 · NIS','锐化 1。可配合 LSFG 4，单独缩放也可选择 Magpie 的 NIS。'],
+'reference-1440':['原生 1440p 参考','原始路径直接绘制到目标尺寸。只用于对照。']
+};
+const byId=id=>document.getElementById(id), left=byId('left'),right=byId('right'),frame=byId('frame');
+for(const key in sets) for(const input of [left,right])input.add(new Option(sets[key][0],key));
+function update(){
+ const keys=[left.value,right.value];
+ byId('metrics').replaceChildren();
+ keys.forEach((key,i)=>{
+  const image=byId(i?'b':'a');image.src=key+'.png';image.alt=sets[key][0]+' 样张';
+  const card=document.createElement('div');card.className='sample';
+  const h=document.createElement('h3'),p=document.createElement('p');h.textContent=(i?'B · ':'A · ')+sets[key][0];p.textContent=sets[key][1];card.append(h,p);
+  const box=document.createElement('div');box.className='num';
+  scores[key].forEach((v,j)=>{const item=document.createElement('span'),b=document.createElement('b');item.textContent=['文字误差','图标误差','斜线误差 / px'][j];b.textContent=v.toFixed(j===2?4:2);item.append(b);box.append(item)});
+  card.append(box);byId('metrics').append(card);
+ });
+}
+function move(v){frame.style.setProperty('--split',v+'%');byId('drag').value=v;byId('split').value=v}
+function pair(a,b){left.value=a;right.value=b;update();move(50)}
+function size(){frame.style.width=byId('size').getAttribute('aria-pressed')==='true'?(600/devicePixelRatio)+'px':'100%'}
+byId('drag').oninput=byId('split').oninput=e=>move(e.target.value);
+byId('size').onclick=e=>{e.target.setAttribute('aria-pressed',String(e.target.getAttribute('aria-pressed')!=='true'));size()};
+window.addEventListener('resize',size);
+left.onchange=right.onchange=update;
+byId('swap').onclick=()=>pair(right.value,left.value);
+byId('text').onclick=()=>pair('sample-2','magpie-1');
+byId('lines').onclick=()=>pair('magpie-2','ls-6');
+byId('native').onclick=()=>pair('reference-1440',right.value==='reference-1440'?'magpie-1':right.value);
+pair('sample-2','magpie-1');
+for(const [ratio,avg,low,base] of [['90 × 2',179.92,174.01,87.27],['90 × 3',269.83,253.09,87.30],['120 × 2',239.97,233.89,115.62],['120 × 3',359.97,334.65,115.41]]){
+ const row=byId('tbody').insertRow();for(const t of [ratio,avg,low,base])row.insertCell().textContent=typeof t==='number'?t.toFixed(2):t;
+ const cell=row.insertCell();cell.className='bar';const track=document.createElement('span');track.className='track';const bar=document.createElement('i');bar.style.width=(low/3.6)+'%';track.append(bar);cell.append(track);
+}
+</script></body></html>
