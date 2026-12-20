@@ -22,9 +22,18 @@ FrameKite（帧鸢）由独立开发者 Chengeeker 维护。Copyright © 2026 Ch
 
 [许可原文](licenses/) 保留相关项目的版权及许可通知。接口或方法参考与直接修改上游代码的情况分别列在上表。构建或分发修改后的组件时，请保留适用的上游声明。
 
-## 需要另外安装的组件
+## Windows 便携版随附内容
 
-本仓库只提供控制器及其适配、测试源码和自建样张。以下外部程序及模型没有随仓库分发，也没有被重新授予 FrameKite 的许可。
+每个便携版本的 [GitHub Release](https://github.com/Chengeeker/FrameKite/releases) 同时提供 `FrameKite-Windows-x64.zip` 与 `FrameKite-Sources.zip`。后者包含对应提交的项目源码、构建脚本以及以下三个上游源码归档，下载源码不另收费。校验值见同页的 `SHA256SUMS.txt`。
+
+- 随附 [CPython 3.14.10 Windows x64 嵌入包](https://www.python.org/ftp/python/3.14.10/)，许可见 `app/runtime/LICENSE.txt` 和 [Python 许可页](https://docs.python.org/3.14/license.html)。使用未修改的解释器，程序仅在自身目录加载所需模块。
+- 界面使用 [Qt Base](https://download.qt.io/archive/qt/6.12/6.12.1/submodules/) 和 [Qt for Python](https://download.qt.io/official_releases/QtForPython/pyside6/PySide6-6.12.1-src/) 6.12.1，包括 PySide6 Essentials、Shiboken6 及所需平台和图片插件。版权归 The Qt Company Ltd. 及各贡献者。采用 LGPLv3 许可的库以独立动态库提供，可在 `app/qt` 下替换为接口兼容的修改版。用户可为调试这些库的修改而进行逆向工程。库的许可证及适用的上游第三方通知随包放在 `docs/licenses` 下。对应原始源码为 `upstream/qtbase-everywhere-src-6.12.1.tar.xz` 和 `upstream/pyside-setup-everywhere-src-6.12.1.tar.xz`，另见 [Qt for Python 的第三方声明](https://doc.qt.io/qtforpython-6/licenses.html)。
+- `app/video` 含基于 Interpolate-it 1.1.1 的 DirectML 适配库与原 MIT 许可。原始源码在 `upstream/source-1.1.1.zip`，适配和修改见 `native/video` 与 `scripts/build_video.ps1`。便携包不包含 Interpolate-it 安装器和模型。Windows 运行库随官方 Python 与 Qt 包提供，保留原有条款。
+- `FrameKite.exe` 使用本项目的原生启动器，代码与图标生成步骤见 `native/launcher` 和 `scripts/portable`。从源码可选生成的旧版入口使用 [pip](https://github.com/pypa/pip) 附带的 distlib，该入口不在便携包内。
+
+## 按需从第三方获取的组件
+
+以下外部软件、模型和专用运行环境保留各自的许可。选择「下载」时，程序从上游读取指定版本的原包，也支持用户自行提供相同文件。请在使用前阅读相应条款。
 
 | 组件 | 关系与相关条款 |
 | --- | --- |
@@ -32,10 +41,9 @@ FrameKite（帧鸢）由独立开发者 Chengeeker 维护。Copyright © 2026 Ch
 | [MFG Super Motion 1.1.5](https://github.com/NODIX-TECH/MFG-SUPER-MOTION/tree/1.1.5) | 外置 DLSS-G 与部分缩放功能调用独立进程，通过参数、控制命令和运行状态通信。该版本的作者 NODIX-TECH 指定了 [PolyForm Strict 1.0.0](https://github.com/NODIX-TECH/MFG-SUPER-MOTION/blob/1.1.5/LICENSE)。请先阅读[完整条款](https://polyformproject.org/licenses/strict/1.0.0/)，特别是非商业用途等限制。仓库仅含本项目的控制器和文件校验摘要，不包含引擎、其源码或修改补丁。 |
 | [NVIDIA DLSS](https://github.com/NVIDIA/DLSS/tree/v310.9.16)、[Smooth Motion](https://www.nvidia.com/en-us/geforce/news/gfecnt/20251/nvidia-app-update-dlss-overrides-and-more/) 和 RTX Video | 依赖用户取得的 NVIDIA 运行库、显卡及驱动。请遵守相应 SDK、运行库和驱动条款。NVAPI 头文件的 MIT 声明不覆盖这些二进制文件。 |
 | [Lossless Scaling](https://store.steampowered.com/app/993090/Lossless_Scaling/) | 商业软件。LSFG 是其专有模型。选用该方案时，独立子进程会加载本机正版安装目录内的 `Lossless.dll`。openls 的 MIT 许可不覆盖 Lossless Scaling。 |
-| [Qt for Python](https://doc.qt.io/qtforpython-6/licenses.html) | GUI 使用 PySide6 Essentials 和 Shiboken6。请按所用发行包的 Qt 及第三方模块许可使用。 |
-| [Python](https://docs.python.org/3/license.html) 与 [pip](https://github.com/pypa/pip) | Python 运行控制器。可选 `scripts/install_entry.py` 使用 pip 所带的 distlib 在本机生成启动入口，仓库不提供生成的 EXE。 |
+| [InnoUnp](https://www.rathlev-home.de/tools/prog-e.html) | 准备视频组件时，使用作者提供的独立工具在临时目录解包指定的 Interpolate-it 安装文件。该工具不在帧鸢便携包中。 |
 | [FFmpeg](https://ffmpeg.org/legal.html) | 回放与解码调用用户安装的 ffmpeg 和 ffprobe。不同构建的许可选项可能不同，开发验证用的 [Windows 构建](https://github.com/GyanD/codexffmpeg/releases/tag/9.1) 附有 GPLv3 文本。 |
-| [PowerShell](https://github.com/PowerShell/PowerShell)、[.NET](https://github.com/dotnet/runtime)、[Roslyn](https://github.com/dotnet/roslyn) | 本地视频组件宿主和构建工具，由用户安装。视频推理依赖上游包中的 [ONNX Runtime](https://github.com/microsoft/onnxruntime)、[DirectML](https://github.com/microsoft/DirectML) 等，具体声明以上游文件为准。 |
+| [PowerShell](https://github.com/PowerShell/PowerShell)、[.NET](https://github.com/dotnet/runtime)、[Roslyn](https://github.com/dotnet/roslyn) | 视频组件宿主和构建工具。选择准备视频增强时会获取独立的 PowerShell 7.6.11 ZIP。视频推理依赖上游包中的 [ONNX Runtime](https://github.com/microsoft/onnxruntime)、[DirectML](https://github.com/microsoft/DirectML) 等，具体声明以上游文件为准。 |
 
 ## 算法及验证资料
 

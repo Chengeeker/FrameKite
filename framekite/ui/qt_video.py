@@ -649,7 +649,10 @@ class VideoPane:
         self.form.setEnabled(True)
         self.browser.setEnabled(True)
         self.rules_button.setEnabled(True)
-        if self.session_error:
+        if self.panel.video_mode and (missing := self.panel.missing_component()):
+            self.action.setText({"video":"准备视频增强", "scale":"准备独立缩放", "ls":"选择小黄鸭程序"}[missing])
+            self.set_status("首次设置", "准备当前效果需要的组件。无需启动游戏。")
+        elif self.session_error:
             self.set_status("未完成增强",self.session_error,WARM)
         elif not self.config.active:
             self.set_status("增强已关闭","开启补帧或超分，再连接播放窗口。")
@@ -686,6 +689,12 @@ class VideoPane:
             self.stop()
             return
         if not self.config.active or self.panel.closing or self.panel.session or not self.panel.video_mode:
+            return
+        if missing := self.panel.missing_component():
+            if requested is None:
+                self.panel.show_components(missing)
+            else:
+                self.set_status("请先准备组件", "回到面板，点击左下角的「组件与路径」。", WARM)
             return
         if self.save_timer.isActive():
             self.persist()

@@ -1,0 +1,32 @@
+#pragma code_page(65001)
+#include <windows.h>
+#include "version.h"
+
+1 ICON "FrameKite.ico"
+1 VERSIONINFO
+FILEVERSION FK_VERSION_NUM
+PRODUCTVERSION FK_VERSION_NUM
+FILEFLAGSMASK 0x3fL
+FILEFLAGS 0
+FILEOS VOS_NT_WINDOWS32
+FILETYPE VFT_APP
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    BLOCK "080404b0"
+    BEGIN
+      VALUE "CompanyName", "Chengeeker"
+      VALUE "FileDescription", "FrameKite 帧鸢 · 画面增强"
+      VALUE "FileVersion", FK_VERSION
+      VALUE "InternalName", "FrameKite"
+      VALUE "OriginalFilename", "FrameKite.exe"
+      VALUE "ProductName", "FrameKite 帧鸢"
+      VALUE "ProductVersion", FK_VERSION
+      VALUE "LegalCopyright", "Chengeeker · GPL-3.0-only"
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x0804, 1200
+  END
+END

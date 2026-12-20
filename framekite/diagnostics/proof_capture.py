@@ -6,8 +6,8 @@ import struct
 import sys
 import tempfile
 
-from framekite import ROOT
-QT = str(ROOT / ".local" / "qt")
+from framekite import QT_DIR, ROOT
+QT = str(QT_DIR)
 if QT not in sys.path:
     sys.path.insert(0, QT)
 

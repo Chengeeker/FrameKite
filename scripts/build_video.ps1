@@ -5,7 +5,8 @@ using namespace Microsoft.CodeAnalysis.CSharp
 using namespace System.Collections.Generic
 using namespace System.IO
 [CmdletBinding()]
-param([Parameter(Mandatory)][switch]$VideoOnly,[switch]$IncludeSelfTest)
+param([Parameter(Mandatory)][switch]$VideoOnly,[switch]$IncludeSelfTest,
+      [string]$InteropPath='C:\Program Files\dotnet\packs\Microsoft.NETCore.App.Ref\8.0.30\analyzers\dotnet\cs')
 $ErrorActionPreference='Stop'
 if (!$VideoOnly -or [Environment]::Version.Major -ne 10) { throw 'Use PowerShell 7.6 -VideoOnly' }
 $projectRoot = Split-Path -Parent $PSScriptRoot
@@ -167,7 +168,7 @@ $options=[CSharpCompilationOptions]::new([OutputKind]::DynamicallyLinkedLibrary)
     WithNullableContextOptions([NullableContextOptions]::Enable).WithDeterministic($true).
     WithPlatform([Platform]::X64)
 $comp=[CSharpCompilation]::Create('Video.DirectML',$trees,$refs,$options)
-$loc='C:\Program Files\dotnet\packs\Microsoft.NETCore.App.Ref\8.0.30\analyzers\dotnet\cs'
+$loc=$InteropPath
 $null=[Reflection.Assembly]::LoadFrom("$loc\Microsoft.Interop.SourceGeneration.dll")
 $asm=[Reflection.Assembly]::LoadFrom("$loc\Microsoft.Interop.LibraryImportGenerator.dll")
 $generator=[Activator]::CreateInstance($asm.GetType("Microsoft.Interop.LibraryImportGenerator",$true))

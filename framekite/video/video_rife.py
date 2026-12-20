@@ -1,42 +1,41 @@
 """Use the MIT Interpolate-it Core library in a separate process with one HWND."""
 import hashlib
 import json
+import os
 from pathlib import Path
 import queue
 import subprocess
 import threading
 
-from framekite import ROOT
+from framekite import PACKAGE, PORTABLE, ROOT
+from framekite.components import CORE_NAME, SHELL_TREE, VIDEO_CORE as CORE, VIDEO_TREE, check_tree
 from framekite.video import browser_target
 from framekite.engines import magpie_runtime
 from framekite import windows_api as win
 
 HOST_SCRIPT = Path(__file__).resolve().with_name("video_rife.ps1")
 APP = ROOT/".local/video-rife-111/portable/{app}"
-HOST = Path("C:/Program Files/PowerShell/7/pwsh.exe")
-TREE = "8ad8a00f7699243736f7be81fdf078def99c2f2f229008515d5dedb86d8dcf8a"
-CORE = "79300CC4A7BFB4B7F07791EB4DBAD26B494B217222A358C36592D061A5E542D6"
+HOST = APP.parent.parent/"host/pwsh.exe" if PORTABLE else Path("C:/Program Files/PowerShell/7/pwsh.exe")
+LIBRARY = PACKAGE.parent/"video" if PORTABLE else APP.parent.parent/"directml"
 
 
 def verify():
     if not HOST.is_file():
+        if PORTABLE:
+            raise RuntimeError("请在「组件与路径」里准备视频增强，或改用已安装的小黄鸭。")
         raise RuntimeError("RIFE 需要 PowerShell 7.6 与 .NET 10。可先改用 LSFG 4。")
-    binary=APP.parent.parent/"directml"/f"Video.DirectML.{CORE[:12]}.dll"
+    binary=LIBRARY/CORE_NAME
     if (not binary.is_file() or binary.resolve()!=binary or binary.is_symlink() or
             hashlib.sha256(binary.read_bytes()).hexdigest().upper()!=CORE):
         raise RuntimeError("请恢复视频模式的 DirectML 组件，或改用 LSFG 4。")
     # Extracted once from the official SHA-256 verified distribution. Do not load
     # another app's assembly or any additional native DLL in the portable tree.
-    check=hashlib.sha256()
-    for f in sorted(APP.rglob("*")):
-        if f.resolve()!=f or f.is_junction() or f.is_symlink():
-            raise RuntimeError("RIFE 目录包含链接，未启动。")
-        if f.is_file():
-            check.update(f.relative_to(APP).as_posix().encode()+b"\0")
-            with f.open("rb") as fp:
-                check.update(hashlib.file_digest(fp,"sha256").digest())
-    if check.hexdigest()!=TREE:
-        raise RuntimeError("未找到完整的 RIFE 组件，或版本不符。请恢复 1.1.1 组件或选 LSFG 4。")
+    try:
+        if PORTABLE:
+            check_tree(HOST.parent, SHELL_TREE)
+        check_tree(APP, VIDEO_TREE)
+    except ValueError as error:
+        raise RuntimeError("视频组件不完整或版本不符，请在「组件与路径」中检查。") from error
 
 
 def command(browser,cfg):
@@ -57,6 +56,7 @@ class Worker:
         if not browser.still_selected() or not browser_target.matches(*browser.target):
             raise RuntimeError("目标浏览器已切换。")
         self.process=subprocess.Popen(command(browser,cfg),cwd=APP,creationflags=subprocess.CREATE_NO_WINDOW,
+                                      env=dict(os.environ, POWERSHELL_TELEMETRY_OPTOUT="1", POWERSHELL_UPDATECHECK="Off"),
                                       stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL)
         self.pid=self.process.pid
         self.reader=threading.Thread(target=self._read,daemon=True,name="RIFE status")

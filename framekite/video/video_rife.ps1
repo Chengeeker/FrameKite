@@ -20,6 +20,8 @@ param(
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 $projectRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
+$portableClient = Test-Path -LiteralPath (Join-Path $projectRoot 'portable.json') -PathType Leaf
+if ($portableClient) { $projectRoot = Split-Path -Parent $projectRoot }
 $session = $null
 function Write-VideoStatus([hashtable]$Data) {
     [Console]::WriteLine((ConvertTo-Json -Compress -InputObject $Data))
@@ -43,7 +45,8 @@ try {
         if ($WindowId -or $OwnerId) { throw 'No live window allowed in diagnostics.' }
         $sha='3730CCBA2BDD0C3B7C3B554FC26BF2056E074876CA116F566E162C08E361E7D7'
     }
-    $binary = Join-Path $projectRoot ('.local\video-rife-111\directml\Video.DirectML.'+$sha.Substring(0,12)+'.dll')
+    $library = if ($portableClient -and !$CheckPairs) { 'app\video' } else { '.local\video-rife-111\directml' }
+    $binary = Join-Path $projectRoot ($library+'\Video.DirectML.'+$sha.Substring(0,12)+'.dll')
     if ((Get-FileHash -LiteralPath $binary).Hash -ne $sha) { throw 'Unverified DirectML component.' }
     [void][Reflection.Assembly]::LoadFrom($binary)
     [void][InterpolatIt.Core.Native.User32]::SetProcessDpiAwarenessContext([intptr](-4))

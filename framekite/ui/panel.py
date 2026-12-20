@@ -5,11 +5,13 @@ from functools import partial
 import os
 from pathlib import Path
 import queue
+import subprocess
 import sys
 import threading
 import time
 
-from framekite import MANIFEST, SAMPLES
+from framekite import MANIFEST, PORTABLE, ROOT, SAMPLES
+from framekite.version import VERSION
 from framekite.ui import QT
 
 from PySide6.QtCore import Qt, QTimer, QSignalBlocker, Slot
@@ -84,6 +86,7 @@ class Panel(QWidget):
         self.settings = self.store.current
         self.session = self.demo = self.stats = None
         self.closing = False
+        self.restart = False
         self.history = []
         self.buffering = False
         self.trace_missing = False
@@ -158,12 +161,35 @@ class Panel(QWidget):
             threading.Thread(target=self._probe, daemon=True).start()
 
     def _mode_buttons(self):
+        self.component_button.setEnabled(not (self.session or self.video.session))
         for i,item in enumerate(self.mode_items):
             current = bool(i)==self.video_mode
             item.setChecked(current)
             locked = bool(self.session or self.video.session)
             item.setEnabled(current or not locked)
             item.setToolTip("请先停止当前增强，再切换模式。" if locked and not current else "")
+
+    def show_components(self, focus=None):
+        if self.closing or self.session or self.video.session or QApplication.activeModalWidget():
+            return
+        from framekite.ui.qt_components import ComponentsDialog
+        dialog = ComponentsDialog(self, focus)
+        restart = dialog.exec() == QDialog.Accepted
+        dialog.deleteLater()
+        if restart:
+            self.restart = True
+            self.close()
+        elif PORTABLE and self.video_mode:
+            self.video.idle()
+        elif PORTABLE:
+            self._features()
+            threading.Thread(target=self._probe, daemon=True).start()
+
+    def missing_component(self, demo=False):
+        if not PORTABLE:
+            return None
+        from framekite.ui.qt_components import required_for
+        return required_for(self, demo=demo)
 
     def _probe(self):
         try:
@@ -198,7 +224,7 @@ class Panel(QWidget):
         left.setObjectName("left")
         left.setMinimumWidth(273)
         left.setMaximumWidth(420)
-        nav = box(left, margin=(0,17,0,16))
+        nav = box(left, margin=(0,17,0,8))
         head = box(horizontal=True, gap=6, margin=(20,0,20,0))
         icon = label()
         image = mark(80)
@@ -217,6 +243,12 @@ class Panel(QWidget):
         nav.addLayout(head)
         self.sidepages=QStackedWidget()
         nav.addWidget(self.sidepages,1)
+        tools = box(horizontal=True, gap=6, margin=(17,1,27,0))
+        self.component_button = button("组件与路径", self.show_components, "compare")
+        tools.addWidget(self.component_button)
+        tools.addStretch(1)
+        tools.addWidget(label(("便携版  " if PORTABLE else "") + "v" + VERSION, "hint"))
+        nav.addLayout(tools)
         game=QWidget()
         self.sidepages.addWidget(game)
         layout=box(game)
@@ -1095,6 +1127,12 @@ class Panel(QWidget):
             self.solo_hint.setText("画面缩放和帧生成可以独立运行，也可以一起开启。")
         if self.session:
             return
+        if PORTABLE and not self.video_mode and (missing := self.missing_component()):
+            self.launch.hide()
+            task = {"path":"选择原神程序", "ls":"选择小黄鸭程序", "game":"准备外置 DLSS-G", "scale":"准备独立缩放"}[missing]
+            self._action(task, "start")
+            self.status("首次设置", "先设置当前效果需要的组件和路径。")
+            return
         if driver:
             self._action("启用驱动 2× 并启动原神", "start")
             self.status("驱动补帧待启动","请先退出原神。启动时临时开启平滑动作，保留原有窗口设置。")
@@ -1565,6 +1603,9 @@ class Panel(QWidget):
         if not (self.settings["fg_enabled"] or self.settings["scale_enabled"]):
             self._features()
             return
+        if missing := self.missing_component(demo=test_fps is not None):
+            self.show_components(missing)
+            return
         self._idle()
         target = None
         if test_fps is not None:
@@ -1628,6 +1669,11 @@ class Panel(QWidget):
             self.diagnostics.accept_event(data)
         if kind in ("probe","device"):
             if "error" in data:
+                if (PORTABLE and kind=="probe" and not self.session and not self.video_mode
+                        and self.missing_component()):
+                    self.device.setText("按需准备游戏组件")
+                    self._features()
+                    return
                 self.device.setText("环境检查未通过")
                 if not self.session:
                     self.status("检查失败",data["error"],ERROR)
@@ -1853,6 +1899,10 @@ def main():
     window = Panel()
     window.show()
     app.exec()
+    if window.restart:
+        args = [str(ROOT / "FrameKite.exe")] if PORTABLE else [
+            sys.executable, "-I", "-B", str(ROOT / "DLSS-G.pyw")]
+        subprocess.Popen(args, cwd=ROOT, creationflags=subprocess.CREATE_NO_WINDOW)
 
 
 if __name__=="__main__":

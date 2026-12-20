@@ -2,7 +2,25 @@
 
 [返回首页](../README.md) · [详细操作](GUIDE.md) · [隐私政策](PRIVACY.md) · [第三方声明](THIRD_PARTY_NOTICES.md)
 
-## 1. 先把面板打开
+## Windows 便携版
+
+从 [GitHub Releases](https://github.com/Chengeeker/FrameKite/releases) 下载 `FrameKite-Windows-x64.zip`，右键「全部提取」到可写目录，双击 `FrameKite.exe`。保留 `app` 目录，不要放在游戏、Steam、浏览器或系统安装目录里。`FrameKite-Sources.zip` 是对应源码，无需为启动程序下载。启动器未做代码签名，下载时可用 `Get-FileHash -Algorithm SHA256` 与同版本的 `SHA256SUMS.txt` 对照。
+
+在左下角打开「组件与路径」，只准备要用的部分。
+
+| 用途 | 第一次需要做什么 |
+| --- | --- |
+| 浏览器补帧、字幕保护或 RTX 视频超分 | 选择「视频增强」。从上游下载约 234 MB 的文件，包含独立的 PowerShell 运行环境，无需在系统安装 PowerShell 或 .NET。安装包仅解压，解包工具会在临时目录中运行。 |
+| 游戏固定或自适应外置补帧 | 选择 `YuanShen.exe` 并保存路径，阅读上游许可后按需准备「外置 DLSS-G」，约 155 MB。驱动平滑动作 2× 可跳过这项。 |
+| 单独放大小窗 | 准备「独立缩放」，约 10 MB。 |
+| 本地回放 | 准备「游戏回放」，约 37 MB，仍需支持 NVENC 的显卡。 |
+| 小黄鸭 | 选择 Steam 正版安装目录内的 `LosslessScaling.exe` 并保存路径。无需下载其他补帧引擎。 |
+
+点击准备按钮先查看文件、来源与条款。选择「下载」后才会联网获取原包，校验大小与 SHA-256，通过后解压到本程序的 `.local`。下载不便时可点击「复制链接」，把列出的原文件按原名放进同一文件夹，再用「选本地文件夹」导入。已有同名目录时程序会保留内容。遇到损坏或版本冲突，请先正常退出面板，把对应的旧目录移到别处留作备份。部分 RAR 和 7z 格式需要支持它们的 Windows 11 系统解压工具。
+
+**移动或更新**时先停止增强，确认已恢复驱动设置，再退出面板。移动请保留整个文件夹。更新请解压到新目录，保留旧版本备份，再将原目录的 `.local` 复制到尚未使用的新目录。该目录包含个人路径和本地记录，不要把它打包分享。
+
+## 1. 从源码打开面板
 
 使用 Windows 11 64 位、[Python](https://www.python.org/downloads/windows/) 3.14 x64 和 pip。把 [FrameKite 仓库](https://github.com/Chengeeker/FrameKite) 克隆或解压到独立、可写的普通目录。请保留项目目录结构，避免放进游戏、Steam 或浏览器的安装目录。
 
@@ -20,7 +38,7 @@ python -I -B -X utf8 .\DLSS-G.pyw
 
 ## 2. 设置本机路径
 
-仅使用浏览器视频并且不用小黄鸭时可跳过。若游戏或小黄鸭不在 [示例](paths.example.ini) 中的默认位置，先退出面板，再运行以下命令。已有文件不会被覆盖。
+仅使用浏览器视频并且不用小黄鸭时可跳过。面板内可用「组件与路径 → 选择程序」定位游戏或小黄鸭，保存后重开面板。如需手动编辑，先退出面板，再运行以下命令。已有文件不会被覆盖。
 
 ```powershell
 if (-not (Test-Path -LiteralPath '.local\paths.ini')) {
@@ -71,7 +89,7 @@ notepad.exe '.local\paths.ini'
 
 ### 视频组件
 
-RIFE 和 RTX 视频增强需要专门的 DirectML 视频组件。仓库提供源码和构建脚本，没有随附编译好的 DLL。只想试独立缩放或已安装的小黄鸭方案，可以跳过这部分。
+RIFE 和 RTX 视频增强需要专门的 DirectML 视频组件。便携版已附带编译好的适配器，在客户端准备视频增强即可。以下步骤只供源码开发使用。
 
 1. 准备 [PowerShell 7.6](https://github.com/PowerShell/PowerShell/releases)、.NET 10 环境及构建所用的 .NET 8 引用包。当前脚本使用 `C:\Program Files\PowerShell\7\pwsh.exe` 和 `C:\Program Files\dotnet\packs\Microsoft.NETCore.App.Ref\8.0.30\analyzers\dotnet\cs` 中的互操作生成器。不同版本可能产生不同哈希。
 2. 从 [Interpolate-it v1.1.1](https://github.com/Erik84/Interpolate-it/releases/tag/v1.1.1) 获取该版本源码 ZIP 和安装包。源码 ZIP 保持原样，保存为 `.local\video-rife-111\source-1.1.1.zip`。

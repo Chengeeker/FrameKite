@@ -2,6 +2,7 @@
 import configparser
 from pathlib import Path
 import re
+import tempfile
 
 from framekite import LOCAL
 
@@ -38,6 +39,28 @@ def load_paths(file=LOCATIONS):
     game = _directory(settings.get("game_dir", str(DEFAULT_GAME)), "game_dir")
     lossless = _directory(settings.get("lossless_dir", str(DEFAULT_LOSSLESS)), "lossless_dir")
     return game / "YuanShen.exe", lossless
+
+
+def save_paths(game, lossless, expected, file=LOCATIONS):
+    """Update only installation folders after a user-selected change."""
+    if load_paths(file) != expected:
+        raise ValueError("路径已从其他窗口修改，请重新打开设置。")
+    for selected, previous, name in ((game, expected[0], "YuanShen.exe"),
+                                     (lossless, expected[1] / "LosslessScaling.exe", "LosslessScaling.exe")):
+        _directory(str(selected.parent), name)
+        if selected.name.lower() != name.lower() or (selected != previous and not selected.is_file()):
+            raise ValueError(f"请选择安装目录中的 {name}。")
+    file.parent.mkdir(exist_ok=True)
+    with tempfile.NamedTemporaryFile(dir=file.parent, delete=False) as handle:
+        temp = Path(handle.name)
+    try:
+        temp.write_text(f"[paths]\ngame_dir = {game.parent}\nlossless_dir = {lossless.parent}\n",
+                        encoding="utf-8")
+        if load_paths(temp) != (game, lossless.parent) or load_paths(file) != expected:
+            raise ValueError("无法核验安装目录，保留原设置。")
+        temp.replace(file)
+    finally:
+        temp.unlink(missing_ok=True)
 
 
 GAME, LOSSLESS_DIR = load_paths()

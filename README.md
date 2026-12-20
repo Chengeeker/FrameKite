@@ -2,7 +2,7 @@
 
 **Windows 实时画面增强工具。** 给游戏补帧，放大低分辨率窗口，或者让浏览器里的视频播放得更流畅。补帧和缩放可以分别开启，也可以按场景搭配。
 
-[安装与依赖](docs/SETUP.md) · [使用指南](docs/GUIDE.md) · [隐私政策](docs/PRIVACY.md) · [第三方声明](docs/THIRD_PARTY_NOTICES.md)
+**[下载 Windows 便携版](https://github.com/Chengeeker/FrameKite/releases)** · [首次设置](docs/SETUP.md) · [使用指南](docs/GUIDE.md) · [隐私政策](docs/PRIVACY.md) · [第三方声明](docs/THIRD_PARTY_NOTICES.md)
 
 ## 为什么会有帧鸢
 
@@ -44,18 +44,15 @@
 - **游戏**目前适配国服《原神》`YuanShen.exe`。游戏页当前会检查 Windows 11、64 位 Python 和单张 RTX 50 系显卡。主要测试设备为 RTX 5070 与 180 Hz 显示器。
 - **外置 DLSS-G** 处理捕获到的窗口画面，游戏内部的渲染精度和抗锯齿仍由游戏控制。FrameKite 没有给游戏加入原生 DLSS 超分或原生帧生成。快速运动仍可能出现重影、扭曲或额外延迟。
 - **视频**已用 Chrome 和 Edge 播放自制测试片验证。增强范围是所选浏览器窗口，建议单独开一个播放窗口。音频仍由浏览器播放。受保护内容可能无法捕获，遇到黑屏请停止。
-- **引擎**按需准备。游戏可选外置 DLSS-G、NVIDIA Smooth Motion 或 LSFG，视频可选 RIFE 或 LSFG。不同方案有各自的硬件、版本与授权条件。当前提供的是控制器源码，仓库不含游戏、第三方引擎、模型和可直接运行的整套安装包。
+- **引擎**按需准备。游戏可选外置 DLSS-G、NVIDIA Smooth Motion 或 LSFG，视频可选 RIFE 或 LSFG。不同方案有各自的硬件、版本与授权条件。
 
 ## 开始使用
 
-在 Windows 11 上准备 64 位 Python 3.14 和 pip。下载并解压仓库后，在项目目录打开 PowerShell。以下命令只安装界面依赖并打开面板。
+1. 在 Windows 11 x64 上从 [Releases](https://github.com/Chengeeker/FrameKite/releases) 下载 **`FrameKite-Windows-x64.zip`**，右键选「全部提取」，双击 **`FrameKite.exe`**。保留同目录的 `app` 文件夹。无需自行安装 Python 和 Qt。
+2. 看视频直接切到「视频增强」，点击「准备视频增强」。玩游戏先选择 `YuanShen.exe`。也可以从左下角「组件与路径」准备要用的效果，支持在线下载或导入本地原包。
+3. 首次准备只做文件校验与解压。完成后回到面板，按[使用指南](docs/GUIDE.md)开始增强。显卡驱动、游戏和正版小黄鸭需自行安装。
 
-```powershell
-python -I -B -m pip install --only-binary=:all: --no-compile --target ".local\qt" PySide6-Essentials==6.12.1
-python -I -B -X utf8 .\DLSS-G.pyw
-```
-
-首次使用请按[安装与依赖](docs/SETUP.md)准备要用的方案。只增强视频可以直接切到「视频增强」，无需安装原神。游戏或小黄鸭安装在其他目录时，复制 [paths.example.ini](docs/paths.example.ini) 到 `.local\paths.ini`，改为自己的目录后重开面板。
+需要从源码启动、离线准备或迁移设置时，请看[安装与依赖](docs/SETUP.md)。
 
 | 快捷键 | 原神模式 | 视频增强模式 |
 | --- | --- | --- |
