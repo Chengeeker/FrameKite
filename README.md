@@ -2,7 +2,7 @@
 
 **Windows 实时画面增强工具。** 给游戏补帧，放大低分辨率窗口，或者让浏览器里的视频播放得更流畅。补帧和缩放可以分别开启，也可以按场景搭配。
 
-**[下载 Windows 便携版](https://github.com/Chengeeker/FrameKite/releases)** · [首次设置](docs/SETUP.md) · [使用指南](docs/GUIDE.md) · [隐私政策](docs/PRIVACY.md) · [第三方声明](docs/THIRD_PARTY_NOTICES.md)
+**[下载 Windows x64 便携版](https://github.com/Chengeeker/FrameKite/releases/latest/download/FrameKite-Windows-x64.zip)** · [首次设置](docs/SETUP.md) · [使用指南](docs/GUIDE.md) · [隐私政策](docs/PRIVACY.md) · [第三方声明](docs/THIRD_PARTY_NOTICES.md)
 
 ## 为什么会有帧鸢
 

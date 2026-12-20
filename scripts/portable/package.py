@@ -4,6 +4,8 @@ import io
 import json
 import os
 from pathlib import Path
+import posixpath
+import re
 import shutil
 import struct
 import subprocess
@@ -200,6 +202,32 @@ def make_sources(revision):
         result.writestr("revision.txt", revision + "\n")
 
 
+def portable_link(document, target, revision):
+    """Keep samples and guides local. Link omitted developer files to this exact build."""
+    if target.startswith(("https://", "http://", "#")):
+        return target
+    path, marker, anchor = target.partition("#")
+    relative = posixpath.normpath(posixpath.join(posixpath.dirname(document), path))
+    if relative.startswith("../") or relative.startswith("/"):
+        raise ValueError(f"Unexpected path in {document}: {target}")
+    local = "app/" + relative if relative.startswith("framekite/") else relative
+    if (STAGE / local).exists():
+        link = posixpath.relpath(local, posixpath.dirname(document) or ".")
+        return link + marker + anchor
+    if (ROOT / relative).is_dir():
+        return f"https://github.com/Chengeeker/FrameKite/tree/{revision}/{relative}{marker}{anchor}"
+    raise ValueError(f"Unresolved portable link in {document}: {target}")
+
+
+def prepare_guides(revision):
+    for guide in [STAGE / "README.md", *(STAGE / "docs").glob("*.md")]:
+        document = guide.relative_to(STAGE).as_posix()
+        text = guide.read_text("utf-8")
+        text = re.sub(r"\]\(([^)\n]+)\)",
+                      lambda m: "](" + portable_link(document, m.group(1), revision) + ")", text)
+        guide.write_text(text, encoding="utf-8", newline="\n")
+
+
 def package():
     OUT.mkdir()
     APP.mkdir(parents=True)
@@ -233,6 +261,7 @@ def package():
     (APP / "portable.json").write_text(json.dumps({
         "version": VERSION, "commit": revision, "platform": "windows-x64",
     }, indent=2) + "\n", encoding="utf-8")
+    prepare_guides(revision)
     include_notices()
     make_sources(revision)
     archive_to(STAGE, OUT / ARCHIVE)
@@ -256,7 +285,8 @@ def verify():
     work = Path(os.environ["RUNNER_TEMP"]) / "FrameKite-verify"
     extract_zip(OUT / ARCHIVE, work)
     client = work / "便携 试用"
-    (work / "FrameKite").rename(client)
+    from framekite.components import _publish
+    _publish(work / "FrameKite", client, lambda: False)
     assert not (client / ".local").exists()
     exe = client / "FrameKite.exe"
     env = dict(os.environ)

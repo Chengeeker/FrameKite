@@ -116,6 +116,10 @@ RIFE 和 RTX 视频增强需要专门的 DirectML 视频组件。便携版已附
 | 上述视频组件的生产构建 | `79300cc4a7bfb4b7f07791eb4dbad26b494b217222a358c36592d061a5e542d6` |
 | FFmpeg 9.1 Essentials 7z | `835b9a733445ba7a56a37a26cf7bde84e2f3ce7da2a8ec984276bb2abb1b922c` |
 
+## 构建便携版
+
+对应版本的 `FrameKite-Sources.zip` 中，`FrameKite` 是项目目录，`upstream` 存放对应的 Qt Base、Qt for Python 与 Interpolate-it 源码。Windows x64 构建步骤见 [GitHub Actions 工作流](https://github.com/Chengeeker/FrameKite/blob/main/.github/workflows/portable.yml) 和 [打包脚本](../scripts/portable/)。在自己的 GitHub 仓库中可以手动运行 **Windows portable** 工作流生成测试包。构建使用带 C++ 工具链的 Windows 运行器和 Python 3.14，核验上游输入后编译启动器和视频适配器。构建完成会对移动过的解压目录运行 `FrameKite.exe --self-test`。
+
 ## 开发验证
 
 装好 Qt 后，在项目根目录运行以下离线检查。单元测试位于 [tests/unit](../tests/unit/)，手动检查和分析工具位于 [tests/checks](../tests/checks/)。界面回归使用临时配置和离屏窗口，不会打开原神。
