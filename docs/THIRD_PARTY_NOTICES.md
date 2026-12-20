@@ -29,7 +29,7 @@ FrameKite（帧鸢）由独立开发者 Chengeeker 维护。Copyright © 2026 Ch
 - 随附 [CPython 3.14.10 Windows x64 嵌入包](https://www.python.org/ftp/python/3.14.10/)，许可见 `app/runtime/LICENSE.txt` 和 [Python 许可页](https://docs.python.org/3.14/license.html)。使用未修改的解释器，程序仅在自身目录加载所需模块。
 - 界面使用 [Qt Base](https://download.qt.io/archive/qt/6.12/6.12.1/submodules/) 和 [Qt for Python](https://download.qt.io/official_releases/QtForPython/pyside6/PySide6-6.12.1-src/) 6.12.1，包括 PySide6 Essentials、Shiboken6 及所需平台和图片插件。版权归 The Qt Company Ltd. 及各贡献者。采用 LGPLv3 许可的库以独立动态库提供，可在 `app/qt` 下替换为接口兼容的修改版。用户可为调试这些库的修改而进行逆向工程。库的许可证及适用的上游第三方通知随包放在 `docs/licenses` 下。对应原始源码为 `upstream/qtbase-everywhere-src-6.12.1.tar.xz` 和 `upstream/pyside-setup-everywhere-src-6.12.1.tar.xz`，另见 [Qt for Python 的第三方声明](https://doc.qt.io/qtforpython-6/licenses.html)。
 - `app/video` 含基于 Interpolate-it 1.1.1 的 DirectML 适配库与原 MIT 许可。原始源码在 `upstream/source-1.1.1.zip`，适配和修改见 `native/video` 与 `scripts/build_video.ps1`。便携包不包含 Interpolate-it 安装器和模型。Windows 运行库随官方 Python 与 Qt 包提供，保留原有条款。
-- `FrameKite.exe` 使用本项目的原生启动器，代码与图标生成步骤见 `native/launcher` 和 `scripts/portable`。从源码可选生成的旧版入口使用 [pip](https://github.com/pypa/pip) 附带的 distlib，该入口不在便携包内。
+- `FrameKite.exe` 使用本项目的原生启动器，代码与图标生成步骤见 `native/launcher` 和 `scripts/portable`。从源码可选生成的本机入口使用 [pip](https://github.com/pypa/pip) 附带的 distlib，该入口不在便携包内。
 
 ## 按需从第三方获取的组件
 

@@ -1893,7 +1893,7 @@ class Panel(QWidget):
 
 
 def main():
-    ct.windll.shell32.SetCurrentProcessExplicitAppUserModelID("GenshinDLSS.Panel")
+    ct.windll.shell32.SetCurrentProcessExplicitAppUserModelID("FrameKite.Panel")
     app = QApplication(sys.argv[:1])
     style_app(app)
     window = Panel()
@@ -1901,7 +1901,7 @@ def main():
     app.exec()
     if window.restart:
         args = [str(ROOT / "FrameKite.exe")] if PORTABLE else [
-            sys.executable, "-I", "-B", str(ROOT / "DLSS-G.pyw")]
+            sys.executable, "-I", "-B", str(ROOT / "FrameKite.pyw")]
         subprocess.Popen(args, cwd=ROOT, creationflags=subprocess.CREATE_NO_WINDOW)
 
 

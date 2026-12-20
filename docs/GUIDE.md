@@ -106,7 +106,7 @@ RIFE 可选 2～4 倍，实际输出按屏幕刷新率对齐。在 180 Hz 下，
 
 ## 用控制面板启动帧生成
 
-1. 按[安装说明](SETUP.md)准备所选方案，双击 `启动原神帧生成.cmd`。如果用 `scripts/install_entry.py` 生成了本机 EXE，也可从该入口打开。进入游戏页后会检查显卡和所需组件。只有点击启动或测试后才会开始捕获。
+1. 按[安装说明](SETUP.md)准备所选方案，双击 `FrameKite.cmd`。如果用 `scripts/install_entry.py` 生成了本机 EXE，也可从该入口打开。进入游戏页后会检查显卡和所需组件。只有点击启动或测试后才会开始捕获。
 2. 选择倍数。新配置默认 **6×**，**按显示器刷新率限帧** 默认关闭。点 **连接已运行的原神** 或 **开始帧生成**，用米哈游启动器正常打开原神，或者把正在运行的原神切到前台。面板最多等 10 分钟。
 3. 建议用窗口或无边框模式。外置模式可连接已经启动的同路径原神，接受高于 60 FPS 的输入。开启外置前请关闭平滑动作及其他补帧。独占全屏、最小化或失去焦点可能使捕获中断。
 4. 在面板查看捕获、原始帧和生成帧。切回面板即可调整或切换配置，改动会自动保存并发送给运行中的引擎。某些设置切换时画面可能短暂停顿。
@@ -222,21 +222,21 @@ RIFE 可选 2～4 倍，实际输出按屏幕刷新率对齐。在 180 Hz 下，
 
 ## 命令行与检查
 
-安装依赖后，在项目目录打开 PowerShell。`DLSS-G.pyw`、不带参数的 `启动原神帧生成.cmd` 和本机生成的 EXE 打开同一个面板。带参数的 CMD 使用独立的命令行默认值，不读写面板配置库。下表中的检查脚本供开发调试，部分会占用前台、启动本地辅助进程或写入测试数据。缺少对应组件时请跳过。
+安装依赖后，在项目目录打开 PowerShell。`FrameKite.pyw`、不带参数的 `FrameKite.cmd` 和本机生成的 EXE 打开同一个面板。带参数的 CMD 使用独立的命令行默认值，不读写面板配置库。下表中的检查脚本供开发调试，部分会占用前台、启动本地辅助进程或写入测试数据。缺少对应组件时请跳过。
 
 | 目的 | 命令 |
 | --- | --- |
-| 检查文件、GPU 和已有的引擎预设，不启动捕获 | `& '.\启动原神帧生成.cmd' --check` |
-| 固定 6×，沿用当前游戏输出 | `& '.\启动原神帧生成.cmd' --multiplier 6` |
-| 请求 2 倍，适合比较画质和延迟 | `& '.\启动原神帧生成.cmd' --multiplier 2` |
-| 请求 3 倍并开启大幅运动保护 | `& '.\启动原神帧生成.cmd' --multiplier 3 --guard` |
-| 使用短缓冲与实验性网格运动估计 | `& '.\启动原神帧生成.cmd' --multiplier 6 --short-buffer --mesh-motion` |
-| 按需稳帧并保留大幅运动保护 | `& '.\启动原神帧生成.cmd' --multiplier 6 --smart-buffer --guard` |
-| 请求 3 倍，同时按显示器刷新率限帧 | `& '.\启动原神帧生成.cmd' --multiplier 3 --screen-limit` |
-| 自适应，目标 240 FPS | `& '.\启动原神帧生成.cmd' --adaptive 240` |
-| 自适应，跟随显示器刷新率 | `& '.\启动原神帧生成.cmd' --adaptive auto` |
-| 隐藏游戏上的帧率计数器 | `& '.\启动原神帧生成.cmd' --no-counter` |
-| 命令行使用引擎简版计数器，放到右下角并允许 NVIDIA 叠加层 | `& '.\启动原神帧生成.cmd' --nv-overlay --counter-pos 3` |
+| 检查文件、GPU 和已有的引擎预设，不启动捕获 | `& '.\FrameKite.cmd' --check` |
+| 固定 6×，沿用当前游戏输出 | `& '.\FrameKite.cmd' --multiplier 6` |
+| 请求 2 倍，适合比较画质和延迟 | `& '.\FrameKite.cmd' --multiplier 2` |
+| 请求 3 倍并开启大幅运动保护 | `& '.\FrameKite.cmd' --multiplier 3 --guard` |
+| 使用短缓冲与实验性网格运动估计 | `& '.\FrameKite.cmd' --multiplier 6 --short-buffer --mesh-motion` |
+| 按需稳帧并保留大幅运动保护 | `& '.\FrameKite.cmd' --multiplier 6 --smart-buffer --guard` |
+| 请求 3 倍，同时按显示器刷新率限帧 | `& '.\FrameKite.cmd' --multiplier 3 --screen-limit` |
+| 自适应，目标 240 FPS | `& '.\FrameKite.cmd' --adaptive 240` |
+| 自适应，跟随显示器刷新率 | `& '.\FrameKite.cmd' --adaptive auto` |
+| 隐藏游戏上的帧率计数器 | `& '.\FrameKite.cmd' --no-counter` |
+| 命令行使用引擎简版计数器，放到右下角并允许 NVIDIA 叠加层 | `& '.\FrameKite.cmd' --nv-overlay --counter-pos 3` |
 | 在已经打开的原神上限时采样 30 秒 | `python -I -B -X utf8 .\framekite\game\genshin_mfg.py --seconds 30` |
 | 不启动游戏，用自建窗口测试 15 秒 | `python -B -m tests.checks.check_gpu` |
 | 用无声窗口检查窗口与无边框双向切换、输出位置、倍数保持 | `python -B -m tests.checks.check_resize` |
@@ -258,7 +258,7 @@ RIFE 可选 2～4 倍，实际输出按屏幕刷新率对齐。在 180 Hz 下，
 
 ## 实现与依赖
 
-- EXE 是由 pip 自带的预编译 Windows GUI 启动器安装的本机入口。它通过本机的 `pythonw.exe` 运行同目录的 `DLSS-G.pyw`。界面使用 `.local\qt` 内的 PySide6 Essentials 和 Shiboken6，不需要系统级安装。命令行控制器使用 Python 标准库，单独的 `tests/checks/check_gpu.py` 还需要标准库 Tk。
+- EXE 是由 pip 自带的预编译 Windows GUI 启动器安装的本机入口。它通过本机的 `pythonw.exe` 运行同目录的 `FrameKite.pyw`。界面使用 `.local\qt` 内的 PySide6 Essentials 和 Shiboken6，不需要系统级安装。命令行控制器使用 Python 标准库，单独的 `tests/checks/check_gpu.py` 还需要标准库 Tk。
 
 - `genshin_mfg.py` 和 `windows_api.py` 只接受由 `install_paths.py` 指定的 `YuanShen.exe` 的前台 Unity 主窗口。通过系统查询窗口进程的可执行文件路径。仅在本工具和本次创建的工作进程内核对 NVIDIA 运行库。帧生成限定为 WGC 单窗口捕获。若引擎报告改用其他来源，控制器会停止本次会话。
 - [MFG SUPER MOTION 1.1.5](https://github.com/NODIX-TECH/MFG-SUPER-MOTION/releases/tag/1.1.5) 为独立第三方程序。作者的 `Engine\nvngx.dll` 是未签名的可执行引擎。它使用 Windows Graphics Capture 和独立透明窗口。[上游引擎文档](https://github.com/NODIX-TECH/MFG-SUPER-MOTION/blob/1.1.5/Engine/README.md) 和 [许可](https://github.com/NODIX-TECH/MFG-SUPER-MOTION/blob/1.1.5/LICENSE) 适用于原包。本项目不分发该程序。

@@ -238,7 +238,7 @@ def package():
     for name in tracked.rstrip("\0").split("\0"):
         if name in {"LICENSE", "README.md"} or name.startswith("docs/"):
             dest = STAGE / name
-        elif name == "DLSS-G.pyw" or name.startswith("framekite/"):
+        elif name == "FrameKite.pyw" or name.startswith("framekite/"):
             dest = APP / name
         else:
             continue
@@ -294,7 +294,7 @@ def verify():
                PYTHONHOME="Z:/missing", PYTHONPATH="Z:/missing", QT_PLUGIN_PATH="Z:/missing",
                QT_QPA_PLATFORM="offscreen", QT_LOGGING_RULES="qt.qpa.*=false")
     subprocess.run([client / "app/runtime/python.exe", "-I", "-B", "-X", "utf8",
-                    client / "app/DLSS-G.pyw", "--self-test"],
+                    client / "app/FrameKite.pyw", "--self-test"],
                    env=env, cwd=work, check=True, timeout=60)
     subprocess.run([exe, "--self-test"], cwd=work, env=env, check=True, timeout=80)
     assert not (client / ".local/paths.ini").exists()

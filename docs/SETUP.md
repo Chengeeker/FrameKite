@@ -29,10 +29,10 @@
 ```powershell
 python --version
 python -I -B -m pip install --only-binary=:all: --no-compile --target ".local\qt" PySide6-Essentials==6.12.1
-python -I -B -X utf8 .\DLSS-G.pyw
+python -I -B -X utf8 .\FrameKite.pyw
 ```
 
-以后双击 `启动原神帧生成.cmd` 即可打开同一个面板。如需无命令行的入口，安装好完整 Python 和 pip 后，可用 `python -I -B .\scripts\install_entry.py` 在本机生成 `原神帧生成.exe`。这是沿用早期命名的启动器，它调用同目录的 `DLSS-G.pyw`，依赖生成时的 Python 路径。可以自行创建名为「FrameKite 帧鸢」的快捷方式，移动项目时请保留整个目录。
+以后双击 `FrameKite.cmd` 即可打开同一个面板。如需无命令行的入口，安装好完整 Python 和 pip 后，可用 `python -I -B .\scripts\install_entry.py` 在源码目录生成 `FrameKite.exe`。它调用同目录的 `FrameKite.pyw`，依赖生成时的 Python 路径。升级旧版源码时请重新执行上面的入口生成命令，并将桌面快捷方式指向新的 EXE。移动目录时一并保留 `.local`，配置和回放都在里面。
 
 **面板启动不等于引擎已就绪。** 首次打开时，游戏页可能提示未找到原神、显卡或引擎文件。只要面板打开就能切到视频页、查看方案和自建样张。准备好对应组件后再开始增强。
 

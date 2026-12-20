@@ -1,4 +1,4 @@
-"""Non-interactive smoke test for a relocated, unpacked Windows client."""
+"""Non-interactive smoke test for a relocated source or portable Windows client."""
 import json
 import os
 from pathlib import Path
@@ -13,12 +13,17 @@ from framekite.version import VERSION
 
 
 def check():
-    assert PORTABLE and sys.flags.isolated and not sys.flags.optimize
-    assert Path(sys.executable).resolve().parent == ROOT / "app/runtime"
-    assert json.loads((ROOT / "app/portable.json").read_text("utf-8"))["version"] == VERSION
-    assert PACKAGE == ROOT / "app/framekite"
+    assert sys.flags.isolated and not sys.flags.optimize
     assert MANIFEST.is_file() and LOCAL == ROOT / ".local"
-    assert digest(ROOT / "app/video" / CORE_NAME) == VIDEO_CORE.lower()
+    assert (PACKAGE.parent / "FrameKite.pyw").is_file()
+    if PORTABLE:
+        assert Path(sys.executable).resolve().parent == ROOT / "app/runtime"
+        assert json.loads((ROOT / "app/portable.json").read_text("utf-8"))["version"] == VERSION
+        assert PACKAGE == ROOT / "app/framekite"
+        assert digest(ROOT / "app/video" / CORE_NAME) == VIDEO_CORE.lower()
+    else:
+        assert PACKAGE == ROOT / "framekite" and QT_DIR == LOCAL / "qt"
+        assert (ROOT / "FrameKite.cmd").is_file()
     os.environ["QT_QPA_PLATFORM"] = "offscreen"
     from framekite.ui import panel
     from framekite.ui.qt_components import ComponentsDialog, Confirm
@@ -28,8 +33,12 @@ def check():
     from framekite.video import browser_address, video_rife
 
     assert QtCore.qVersion() == "6.12.1" and Path(QtCore.__file__).resolve().is_relative_to(QT_DIR)
-    assert video_rife.HOST_SCRIPT.is_file() and video_rife.LIBRARY == ROOT / "app/video"
-    assert video_rife.HOST == LOCAL / "video-rife-111/host/pwsh.exe"
+    assert video_rife.HOST_SCRIPT.is_file()
+    if PORTABLE:
+        assert video_rife.LIBRARY == ROOT / "app/video"
+        assert video_rife.HOST == LOCAL / "video-rife-111/host/pwsh.exe"
+    else:
+        assert video_rife.LIBRARY == LOCAL / "video-rife-111/directml"
     app = QApplication([])
     panel.style_app(app)
     shots = list(SAMPLES.glob("*.png"))
@@ -41,10 +50,12 @@ def check():
         window = panel.Panel(panel.ProfileStore(Path(temp) / "profiles.json"))
         window.show()
         app.processEvents()
-        assert window.isVisible() and "原神" in window.windowTitle()
+        assert window.isVisible() and window.windowTitle() == panel.TITLE
+        assert "FrameKite" in window.windowTitle() and "原神" in window.windowTitle()
         window.mode_items[1].click()
         app.processEvents()
         assert window.video_mode and "浏览器视频" in window.windowTitle()
+        assert "FrameKite" in window.windowTitle()
         setup = ComponentsDialog(window, "video")
         setup.show()
         app.processEvents()

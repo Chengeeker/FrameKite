@@ -24,7 +24,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR args, int) {
     const std::wstring root = path.substr(0, path.find_last_of(L'\\'));
     const auto app = root + L"\\app\\";
     const auto python = app + L"runtime\\pythonw.exe";
-    const auto entry = app + L"DLSS-G.pyw";
+    const auto entry = app + L"FrameKite.pyw";
     if (!file(python) || !file(entry) || !file(app + L"portable.json") ||
         !file(app + L"runtime\\python314._pth") || !file(app + L"qt\\PySide6\\QtWidgets.pyd")) {
         return fail(L"没有找到完整的程序文件。请右键 ZIP 选择“全部提取”，保留 app 文件夹，再打开 FrameKite.exe。");

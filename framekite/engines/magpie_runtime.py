@@ -76,7 +76,7 @@ def configuration(name, executable=None, cls=None, *, demo=False, effects_table=
     profile["3DGameMode"] = not demo
     profiles = [profile]
     if executable and cls:
-        profiles.append(dict(profile,name="Genshin DLSS",packaged=False,
+        profiles.append(dict(profile,name="FrameKite",packaged=False,
                              pathRule=str(executable),classNameRule=cls,autoScale=1))
     return dict(autoCheckForUpdates=False,alwaysRunAsAdmin=False,showNotifyIcon=True,
                 keepScreenOn=False,simulateExclusiveFullscreen=False,allowScalingMaximized=True,
