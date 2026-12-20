@@ -5,7 +5,7 @@ using namespace Microsoft.CodeAnalysis.CSharp
 using namespace System.Collections.Generic
 using namespace System.IO
 [CmdletBinding()]
-param([Parameter(Mandatory)][switch]$VideoOnly,[switch]$IncludeSelfTest,
+param([Parameter(Mandatory)][switch]$VideoOnly,[switch]$IncludeSelfTest,[switch]$SurfaceTrial,
       [string]$InteropPath='C:\Program Files\dotnet\packs\Microsoft.NETCore.App.Ref\8.0.30\analyzers\dotnet\cs')
 $ErrorActionPreference='Stop'
 if (!$VideoOnly -or [Environment]::Version.Major -ne 10) { throw 'Use PowerShell 7.6 -VideoOnly' }
@@ -42,6 +42,7 @@ $units=@('BrowserEffects.cs')
 # The offline pair-only test DLL never connects a browser or runs its timeline.
 if (!$IncludeSelfTest) { $units+=@('BrowserCadence.cs','VerifyCadence.cs') }
 if ($IncludeSelfTest) { $units+='VideoSelfTest.cs' }
+if ($SurfaceTrial) { $units+='BrowserSurface.cs' }
 foreach ($name in $units) {
     $trees.Add([CSharpSyntaxTree]::ParseText([File]::ReadAllText((Join-Path $custom $name)),$null,$name))
 }
@@ -211,6 +212,77 @@ try {
                     }
                 }
             }
+            if ($SurfaceTrial) {
+                switch ($entry.Name) {
+                    'OverlayWindow.cs' {
+                        $code=Edit-VideoSource $code 'sealed class OverlayWindow' 'sealed partial class OverlayWindow'
+                        $code=Edit-VideoSource $code 'OverlayWindow(nint owner, RECT bounds)' 'OverlayWindow(nint owner, RECT bounds, bool liveTop)'
+                        $code=Edit-VideoSource $code 'Owner = owner;' 'Owner = owner;
+        _liveTop = liveTop;'
+                        $code=Edit-VideoSource $code 'Handle = _window.Handle;' 'Handle = _window.Handle;
+            UpdateLiveRegion(Handle);'
+                        $code=Edit-VideoSource $code 'case User32.WM_MOUSEACTIVATE:' 'case User32.WM_SIZE: UpdateLiveRegion(hwnd); break;
+            case User32.WM_MOUSEACTIVATE:'
+                        $code=Edit-VideoSource $code 'if (_cloaked == cloaked) return;
+        _cloaked = cloaked;
+        Dwm.SetCloak(Handle, cloaked);' 'ApplyCloak(cloaked);'
+                    }
+                    'InterpolationSession.cs' {
+                        $code=Edit-VideoSource $code 'new OverlayWindow(hwnd, target.Bounds)' 'new OverlayWindow(hwnd, target.Bounds, options.TextBands == 2)'
+                        $code=Edit-VideoSource $code '_recorder?.Stop();' '_ctx.Overlay.Withdraw();
+        _recorder?.Stop();'
+                    }
+                    'WgcCapture.cs' {
+                        # A resize notification can describe more pixels than the old texture holds.
+                        $code=Edit-VideoSource $code 'var size = frame.ContentSize;' 'var size = frame.ContentSize;
+        if (size.Width <= 0 || size.Height <= 0) { frame.Dispose(); return false; }'
+                        $code=Edit-VideoSource $code '_poolSize = size;' 'frame.Dispose();
+            _poolSize = size;'
+                        $code=Edit-VideoSource $code '_pool.Recreate(_winrtDevice, DirectXPixelFormat.B8G8R8A8UIntNormalized, PoolBuffers, size);' '_pool.Recreate(_winrtDevice, DirectXPixelFormat.B8G8R8A8UIntNormalized, PoolBuffers, size);
+            return false;'
+                    }
+                    'FrameStore.cs' {
+                        # The presenter can still hold a dequeued frame when the source changes size.
+                        $code=Edit-VideoSource $code 'foreach (var f in _real) f.Dispose();' 'using var lease = _gpu.UseContext();
+        foreach (var f in _real) f.Dispose();'
+                    }
+                    'Presenter.cs' {
+                        $code=Edit-VideoSource $code 'int presentsWhileCloaked = 0, timeouts = 0;' 'var layout = new BrowserTransition();
+            int presentsWhileCloaked = 0, timeouts = 0;'
+                        $code=Edit-VideoSource $code 'bool coverable = target.Coverable && ctx.Enabled;' 'bool changing = layout.Changing(target.Bounds.Width, target.Bounds.Height, User32.GetStyle(ctx.Tracker.Window), tick);
+                bool coverable = !changing && target.Coverable && ctx.Enabled;'
+                        $code=Edit-VideoSource $code 'if (!ctx.Overlay.IsCloaked) ctx.Overlay.SetCloaked(true);' 'if (!ctx.Overlay.IsCloaked) ctx.Overlay.SetCloaked(true);
+                    else if (!Dwm.IsCloaked(ctx.Overlay.Handle)) Dwm.SetCloak(ctx.Overlay.Handle, true);'
+                        $code=Edit-VideoSource $code 'bounds = target.Bounds;' 'if (resized) ctx.Overlay.SetCloaked(true);
+                    bounds = target.Bounds;'
+                        $code=Edit-VideoSource $code 'ctx.Overlay.SetCloaked(false);' 'if (ctx.Stop.IsCancellationRequested) break;
+                    if (!ctx.Overlay.Placed(bounds, tick))
+                    {
+                        presentsWhileCloaked = 0;
+                        ctx.Queue.Clear();
+                        continue;
+                    }
+                    ctx.Overlay.SetCloaked(false);'
+                        $code=Edit-VideoSource $code 'ctx.Gpu.Context.CopyResource(chain.BackBuffer, frame.Frame.Texture);' 'if (frame.Frame.Texture.NativePointer == 0 ||
+                            ctx.ContentWidth != chain.Width || ctx.ContentHeight != chain.Height)
+                        {
+                            ctx.Overlay.SetCloaked(true);
+                            presentsWhileCloaked = 0;
+                            continue;
+                        }
+                        ctx.Gpu.Context.CopyResource(chain.BackBuffer, frame.Frame.Texture);'
+                        $code=Edit-VideoSource $code 'chain.Present(ctx.SyncInterval);' 'var result = chain.Present(ctx.SyncInterval);
+                        if (result.Code != 0)
+                        {
+                            ctx.Overlay.SetCloaked(true);
+                            presentsWhileCloaked = 0;
+                            result.CheckError();
+                            continue;
+                        }'
+                        $code=Edit-VideoSource $code 'ctx.Stats.OnlyTextMoving ? 0.10 : Math.Max(6 * ctx.SourcePeriod, 0.5)' 'BrowserTransition.IdleLimit(ctx.Stats.OnlyTextMoving, ctx.SourcePeriod)'
+                    }
+                }
+            }
             $trees.Add([CSharpSyntaxTree]::ParseText($code,$null,$entry.Name))
         }
     }
@@ -253,5 +325,12 @@ try {
         [void][Reflection.Assembly]::LoadFrom($file)
         [InterpolatIt.Core.Pipeline.InterpolationSession]::VerifyBrowserCadence()
         [Console]::WriteLine('Verified browser cadence, text-only rejection and submitted frame counts.')
+    }
+    if ($SurfaceTrial) {
+        [InterpolatIt.Core.Presentation.VerifySurface]::Run()
+        [Console]::WriteLine('Verified browser layout changes, idle limits and live top band.')
+        $trial=Join-Path $projectRoot '.local\pack\video-check'
+        [void][Directory]::CreateDirectory($trial)
+        [File]::Copy($file,(Join-Path $trial ([Path]::GetFileName($file))),$false)
     }
 } finally { $out.Dispose() }
