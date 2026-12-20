@@ -19,7 +19,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 from framekite.components import (COMPONENTS, CORE_NAME, FILES, VIDEO_CORE, digest,
                                   extract_zip, obtain, unpack_video)
-from framekite.version import VERSION
+from framekite.version import BUILD, VERSION
 
 WORK = ROOT / ".local/pack"
 DOWNLOADS = WORK / "downloads"
@@ -122,7 +122,7 @@ def prepare_qt():
             f.write(png)
     app.quit()
     (WORK / "version.h").write_text(
-        f'#define FK_VERSION_NUM {VERSION.replace(".", ",")},0\n#define FK_VERSION "{VERSION}"\n',
+        f'#define FK_VERSION_NUM {VERSION.replace(".", ",")},{BUILD}\n#define FK_VERSION "{VERSION}.{BUILD}"\n',
         encoding="ascii")
 
 
@@ -259,7 +259,7 @@ def package():
         shutil.copyfile(video / name, APP / "video" / name)
     assert digest(APP / "video" / CORE_NAME) == VIDEO_CORE.lower()
     (APP / "portable.json").write_text(json.dumps({
-        "version": VERSION, "commit": revision, "platform": "windows-x64",
+        "version": VERSION, "build": BUILD, "commit": revision, "platform": "windows-x64",
     }, indent=2) + "\n", encoding="utf-8")
     prepare_guides(revision)
     include_notices()

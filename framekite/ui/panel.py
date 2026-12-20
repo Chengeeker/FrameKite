@@ -11,7 +11,7 @@ import threading
 import time
 
 from framekite import MANIFEST, PORTABLE, ROOT, SAMPLES
-from framekite.version import VERSION
+from framekite.version import BUILD, VERSION
 from framekite.ui import QT
 
 from PySide6.QtCore import Qt, QTimer, QSignalBlocker, Slot
@@ -247,7 +247,13 @@ class Panel(QWidget):
         self.component_button = button("组件与路径", self.show_components, "compare")
         tools.addWidget(self.component_button)
         tools.addStretch(1)
-        tools.addWidget(label(("便携版  " if PORTABLE else "") + "v" + VERSION, "hint"))
+        self.support = button("关于与支持", kind="compare")
+        self.support.setToolTip(f"{APP_NAME} {VERSION}（{BUILD}）")
+        menu = QMenu(self.support)
+        for title in ("检查更新", "开放源代码许可", "隐私政策", "关于应用"):
+            menu.addAction(title, partial(self.show_support, title))
+        self.support.setMenu(menu)
+        tools.addWidget(self.support)
         nav.addLayout(tools)
         game=QWidget()
         self.sidepages.addWidget(game)
@@ -289,6 +295,19 @@ class Panel(QWidget):
         foot.addWidget(self.hotkey)
         layout.addLayout(foot)
         return left
+
+    def show_support(self, title):
+        if self.closing or QApplication.activeModalWidget():
+            return
+        from framekite.ui.qt_app_info import About, Reader, UpdateDialog
+        if title == "检查更新":
+            dialog = UpdateDialog(self)
+        elif title == "关于应用":
+            dialog = About(self)
+        else:
+            dialog = Reader(self, title)
+        dialog.setAttribute(Qt.WA_DeleteOnClose)
+        dialog.open()
 
     def _settings_page(self):
         panel = QWidget()

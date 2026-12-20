@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 from framekite import LOCAL, MANIFEST, PACKAGE, PORTABLE, QT_DIR, ROOT, SAMPLES
 from framekite.components import CORE_NAME, VIDEO_CORE, digest
-from framekite.version import VERSION
+from framekite.version import BUILD, VERSION
 
 
 def check():
@@ -18,7 +18,8 @@ def check():
     assert (PACKAGE.parent / "FrameKite.pyw").is_file()
     if PORTABLE:
         assert Path(sys.executable).resolve().parent == ROOT / "app/runtime"
-        assert json.loads((ROOT / "app/portable.json").read_text("utf-8"))["version"] == VERSION
+        metadata = json.loads((ROOT / "app/portable.json").read_text("utf-8"))
+        assert (metadata["version"], metadata["build"]) == (VERSION, BUILD)
         assert PACKAGE == ROOT / "app/framekite"
         assert digest(ROOT / "app/video" / CORE_NAME) == VIDEO_CORE.lower()
     else:
@@ -66,6 +67,20 @@ def check():
         assert prompt.isVisible()
         prompt.reject()
         setup.reject()
+        from framekite.ui.qt_app_info import Reader, license_files
+        actions = window.support.menu().actions()
+        assert [a.text() for a in actions] == ["检查更新", "开放源代码许可", "隐私政策", "关于应用"]
+        for index, phrase in ((1, "GPL-3.0-only"), (2, "Chengeeker")):
+            actions[index].trigger()
+            app.processEvents()
+            dialog = app.activeModalWidget()
+            assert isinstance(dialog, Reader) and phrase in dialog.text.toPlainText()
+            dialog.reject()
+        if PORTABLE:
+            paths = [path for _, path in license_files()]
+            assert all((ROOT / p).is_file() for p in paths)
+            assert any(p.startswith("docs/licenses/qtbase/LICENSES/LGPL-3.0") for p in paths)
+            assert any(p.startswith("docs/licenses/pyside/") for p in paths)
         assert not window.session and not window.video.session
         window.close()
         app.processEvents()
