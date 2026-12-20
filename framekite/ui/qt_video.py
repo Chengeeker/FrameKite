@@ -6,13 +6,14 @@ import time
 from PySide6.QtCore import Qt,QTimer,QPointF,QRectF
 from PySide6.QtGui import QColor,QLinearGradient,QPainter,QPainterPath,QPen,QPixmap
 from PySide6.QtWidgets import (QApplication,QWidget,QSizePolicy,QScrollArea,QFrame,QDialog,
-                               QMenu,QAbstractButton)
+                               QMenu,QAbstractButton,QButtonGroup)
 from framekite.ui.panel import box,button,label,dark_bar,paint_label
 from framekite.ui.qt_style import (Switch,Slider,SUB,TEXT,ACCENT,WARM,VIDEO_SKY,VIDEO_HORIZON,
                       VIDEO_INK,VIDEO_MID,VIDEO_RIDGE,VIDEO_SUN)
 from framekite.video.video_profiles import (Video, VideoStore, SiteStore, HudPreference,
-                                            GENERATION, SCALING, DEFAULT_VIDEO, AUTO_VIDEO, MAGPIE, TARGETS)
+                                            GENERATION, SCALING, AUTO_VIDEO, MAGPIE, TARGETS)
 from framekite.video.video_session import VideoSession
+from framekite.video.video_sites import MODES, classify
 from framekite.video.video_status import Reading, VideoProgress, video_rates
 from framekite.ui.qt_video_notice import VideoNotice
 from framekite.video import browser_target
@@ -22,24 +23,28 @@ HOTKEY=0x51B
 STOP="Ctrl + Alt + F10"
 START="Ctrl + Alt + F9"
 BROWSERS={"any":"自动识别浏览器",**{k:v[0] for k,v in browser_target.INSTALLS.items()}}
-BANDS={"auto":"按网站自动","none":"整幅补帧","bottom":"保留下方字幕","both":"保留字幕与顶部弹幕"}
+BANDS={"auto":"按网站自动",**MODES,"none":"整幅"}
+BAND_TIPS={
+    "auto":"连接播放窗口时，按网站规则选择日常或弹幕。未识别时用日常。",
+    "bottom":"所有网站都保留下方 20% 的字幕区。",
+    "both":"所有网站的顶部弹幕原生滚动，底部字幕受保护。",
+    "none":"所有网站整幅补帧，字幕和弹幕也参与处理。",
+}
 PROTECTION_HINTS={
-    "both":"中部补帧，顶部 22% 和底部 20% 保留原帧率。",
-    "bottom":"底部 20% 保留原帧率。",
+    "both":"顶部 22% 的弹幕由浏览器直接显示，底部 20% 保护字幕。",
+    "bottom":"底部 20% 保护字幕。",
 }
 RESIZE_HINTS={
-    "resize":Reading("正在适配画面", "请保持播放，尺寸稳定后自动恢复。", "正在适配画面"),
+    "resize":Reading("正在适配画面", "先显示浏览器原画，请保持播放。画面稳定后自动恢复。", "正在适配画面"),
     "fullscreen":Reading("等待全屏播放", "LSFG 单独补帧需要全屏。进入全屏后自动继续。", "等待全屏后自动补帧"),
     "window":Reading("等待播放小窗", "请退出全屏并缩小播放窗口，随后自动放大。", "等待缩小播放窗口"),
     "larger":Reading("播放窗口过小", "请放大播放窗口，尺寸合适后会自动继续。", "请放大窗口或全屏播放"),
 }
 RECIPES={
-    "auto":("自动",AUTO_VIDEO,"连接时按「网站规则」选择日常或弹幕。未识别时用日常。"),
-    "daily":("日常",DEFAULT_VIDEO,"从 2 倍开始，保留底部字幕。全屏或独立小窗都能用。"),
-    "text":("弹幕",Video(generator="rife",protection="both"),"只给中间区域补帧，保留顶部弹幕和底部字幕的字形。"),
-    "film":("电影",Video(generator="quality",protection="bottom"),"优先保留运动轮廓和底部字幕。声音偏早时可试试日常。"),
-    "live":("直播",Video(),"适合体育和 60 帧直播。进入全屏后自动补帧，弹幕有重影时可开启文字保护。"),
-    "anime":("动画",Video(generate=False,scale=True,scaler="anime"),"用独立小窗播放，放大线稿并保留原帧率。想更顺滑可再开启补帧。"),
+    "normal":("常规",AUTO_VIDEO,"RIFE 4.6 · 2 倍，适合大多数视频。窗口和全屏都能用。"),
+    "film":("电影",Video(generator="quality"),"优先使用 RIFE 4.25 · 2 倍，适合缓慢横移。声音可能稍早。"),
+    "live":("直播",Video(),"LSFG 4 · 2 倍，适合体育和直播。请全屏播放，弹幕保护由上方单独设置。"),
+    "anime":("动画",Video(generate=False,scale=True,scaler="anime"),"Anime4K M 放大独立播放小窗，保留原帧率。需要补帧时可另行开启。"),
 }
 
 
@@ -227,14 +232,35 @@ class VideoPane:
         top.addLayout(head)
         self.scroll,self.form=scroll_page()
         top.addWidget(self.scroll,1)
-        layout=box(self.form,margin=(26,14,26,6),gap=7)
+        layout=box(self.form,margin=(26,14,26,6),gap=6)
+        # Site policy is independent of the engine, multiplier and scaling.
         row=box(horizontal=True,gap=7)
+        row.addWidget(label("文字保护","status"))
+        self.guard_group=QButtonGroup(self.form)
+        self.guards={}
+        for value,title in BANDS.items():
+            option=button(title,partial(self.change,protection=value),"recipe")
+            option.setCheckable(True)
+            option.setAccessibleName("文字保护，"+title)
+            option.setAccessibleDescription(BAND_TIPS[value])
+            option.setToolTip(BAND_TIPS[value])
+            self.guard_group.addButton(option)
+            self.guards[value]=option
+            row.addWidget(option,1)
+        layout.addLayout(row)
+        self.guard_note=label("","videoNote",True)
+        layout.addWidget(self.guard_note)
+        layout.addSpacing(3)
+        row=box(horizontal=True,gap=7)
+        row.addWidget(label("效果预设","status"))
         self.recipes={}
         for key,(title,_,tip) in RECIPES.items():
             action=button(title,partial(self.preset,key),"recipe")
             action.setCheckable(True)
-            action.setAccessibleName(title+"方案")
-            action.setToolTip(tip)
+            action.setAccessibleName(title+"效果预设")
+            hint=tip+" 切换预设会重设补帧与超分，保留文字保护选择。"
+            action.setAccessibleDescription(hint)
+            action.setToolTip(hint)
             self.recipes[key]=action
             row.addWidget(action,1)
         layout.addLayout(row)
@@ -269,15 +295,6 @@ class VideoPane:
         row.addWidget(button("还原",lambda:self.change(sharpness=1),"compare"))
         layout.addWidget(self.sharp_panel)
         layout.addSpacing(7)
-        self.guard_panel=QWidget()
-        row=box(self.guard_panel,horizontal=True)
-        row.addWidget(label("文字保护","status"),1)
-        self.protect=menu_button(BANDS,lambda value:self.change(protection=value))
-        self.protect.setAccessibleName("字幕和弹幕保护范围")
-        row.addWidget(self.protect)
-        layout.addWidget(self.guard_panel)
-        self.guard_note=label("","hint",True)
-        layout.addWidget(self.guard_note)
         hud_row=box(horizontal=True,gap=10)
         self.hud_toggle=Switch("播放状态浮窗")
         self.hud_toggle.setChecked(self.hud_preference.enabled)
@@ -352,10 +369,25 @@ class VideoPane:
             self.archive_error=str(exc)
             paint_label(self.saved,self.archive_error,WARM)
 
+    def effect_preset(self,key):
+        return replace(RECIPES[key][1],browser=self.config.browser,protection=self.config.protection)
+
     def preset(self,key):
-        if self.session:
-            return
-        self.apply(replace(RECIPES[key][1],browser=self.config.browser))
+        if not self.session:
+            self.apply(self.effect_preset(key))
+
+    def guard_description(self):
+        c=self.config
+        if c.enlarge or not c.generate:
+            reason="整窗放大" if c.enlarge else "补帧关闭"
+            return reason+"时暂停保护，恢复原尺寸补帧后沿用「"+BANDS[c.protection]+"」。"
+        if c.follow_site:
+            # Examples use the same lookup (including subdomain overrides) as a
+            # real session. No browser address is read when rendering the panel.
+            bili=classify("www.bilibili.com",self.sites.rules)
+            youtube=classify("www.youtube.com",self.sites.rules)
+            return f"B 站用{MODES[bili.protection]}，YouTube 用{MODES[youtube.protection]}。只切换文字保护，保留引擎和倍数。"
+        return BAND_TIPS[c.protection]+"网站规则暂停。"
 
     def edit_sites(self):
         if self.session:
@@ -505,15 +537,16 @@ class VideoPane:
         outer.addWidget(scroll,1)
         for title,content in (
             ("开始增强","在这里点开始，15 秒内切回浏览器。也可让面板停留在视频页，播放时按 Ctrl + Alt + F9。按 Ctrl + Alt + F10 或切出窗口即可停用。"),
-            ("切换全屏","在同一播放页进出全屏或调整窗口后，RIFE 和 RTX 会自动适配，无需再按快捷键。单用 LSFG 补帧时会等你进入全屏。选择小窗放大时，请退出全屏并缩小窗口。等待时也可按 Ctrl + Alt + F10 停止。"),
-            ("如何确认生效","保持 FrameKite 在视频页，可最小化。播放窗口左上角先显示连接进度，再显示实际状态。RIFE 的箭头表示采用的源帧 → 输出提交。稳定后两侧统计最近约 2 秒。若采用的画面明显偏少，会同时显示估计输入、实际采纳和提交帧率。LSFG 和独立放大只标示连接状态。切回面板后看「上次输出」。"),
-            ("在 B 站对比","建议全屏播放有平移或人物运动的片段，先按 Ctrl + Alt + F9 开启，再按 Ctrl + Alt + F10 恢复原画。弹幕方案的顶部 22% 和底部 20% 保留原始节奏，请看中间。外置 RTX 未生效不代表浏览器内部的增强关闭。"),
-            ("按网站自动","只在连接时识别当前域名，未识别时用日常。点「网站规则」可给内置网站改选日常或弹幕，按站点或批量重置。你添加的域名单独保留。保存后下次连接生效。想保留当前倍数和超分，可单独把文字保护改成「按网站自动」。"),
+            ("切换全屏","在同一播放页切换全屏时先显示浏览器原画，RIFE 和 RTX 会自动适配，无需再按启动键。单用 LSFG 补帧时会等你进入全屏。选择小窗放大时，请退出全屏并缩小窗口。等待时也可按 Ctrl + Alt + F10 停止。"),
+            ("如何确认生效","保持 FrameKite 在视频页，可最小化。播放窗口左上角先显示连接进度和网站匹配结果，再显示当前保护模式与实际状态。RIFE 的箭头表示采用的源帧 → 输出提交。稳定后两侧统计最近约 2 秒。若采用的画面明显偏少，会同时显示估计输入、实际采纳和提交帧率。LSFG 和独立放大只标示连接状态。切回面板后看「上次输出」。"),
+            ("在 B 站对比","在「文字保护」选「按网站自动」，或选「弹幕」固定保护上下两处。看人物或平移镜头时，按 Ctrl + Alt + F9 开启，按 Ctrl + Alt + F10 恢复原画。请对比中间区域。"),
+            ("文字保护与效果预设","按网站自动只选择文字保护，不切换补帧方案。直播预设使用 LSFG 4，普通 B 站视频可直接用常规。更换预设会重设补帧和超分，保留文字保护。单开超分或整窗放大时暂停文字保护，恢复原尺寸补帧后继续使用。"),
+            ("网站规则","连接时按当前域名选择日常或弹幕，未识别时用日常。切换网站后重新连接。可修改或重置内置规则，自定域名单独保留。固定选择日常、弹幕或整幅时不查询网站。"),
             ("小窗超分","先把视频放进独立播放窗口。LS1、Anime4K M、NIS 和 Magpie 会把整个窗口放大至屏幕，也会放大网页工具栏。全屏播放想改善压缩画质，可试 RTX 视频增强。"),
             ("搭配方案","LSFG 4 可配 LS1、Anime4K M、NIS。以上选项需要本机的小黄鸭，请先从托盘退出它。CuNNy 和 FSRCNNX 仅用于单独超分，使用项目里的 Magpie。"),
             ("RIFE 与 RTX 视频增强","RIFE 保持窗口大小，按刷新率调整实际倍数。RTX 视频增强可以单独启用，需在 NVIDIA App → 系统 → 视频中打开超分辨率。程序比较测试像素确认生效，不改驱动设置。网页已经使用 RTX 超分时，建议只开一处。"),
             ("怎么选倍数","先试 2 倍。RIFE 会按屏幕刷新节奏对齐。例如 180 Hz 下，24 帧电影可能按 45 帧输出，60 帧直播可能按 180 帧调度。高负载时会调低运动分析分辨率，画面仍按原尺寸合成。网页动画也会影响读数，提交次数不能代表每帧都有新内容。"),
-            ("字幕与弹幕","保留下方 20% 的字幕区，也可以同时保护顶部 22%。RIFE 使用时间最接近的真实帧，LSFG 露出浏览器原画。保护区内运动会按原帧率显示，横移时可能看见分界。画面中间的弹幕仍可能变形。"),
+            ("字幕与弹幕","日常保护底部 20% 的字幕区，RIFE 取时间最接近的原帧，LSFG 显示浏览器原画。弹幕模式还让浏览器直接显示顶部 22%，保留网页原生滚动。快速横移时可能看见分界，中部弹幕仍可能变形。"),
             ("口型比声音慢","音频仍由浏览器播放。先关掉与补帧同时开的超分。如果口型还慢，可单独放大，或试全屏 LSFG 4 的 2 倍。影片中有弹幕时，记得保留顶部原画。"),
             ("隐私与停止","面板不录制视频或音频。切出播放窗口、网页标题变化或关闭窗口会停止。同一窗口内内容变化不一定能识别，查看私人页面前请停用。受保护视频可能黑屏，请停止增强。")
         ):
@@ -570,7 +603,7 @@ class VideoPane:
         for e in self.fixed.menu().actions():
             e.setVisible(not c.rife or e.data()<=4)
         menu_value(self.target_rate,c.target)
-        menu_value(self.protect,c.protection)
+        self.guards[c.protection].setChecked(True)
         self.rate_mode.setVisible(not c.rife)
         self.rate_group.setVisible(c.generate)
         self.fixed.setVisible(not c.adaptive)
@@ -580,7 +613,7 @@ class VideoPane:
         self.sr_note.setText(scaler.use+" · "+scaler.note if c.scale else
                              "保持浏览器当前画质。点方案名可比较放大效果和适用内容。")
         self.rate_note.setText(c.rate_hint(round(self.panel.screen().refreshRate())))
-        hud="估算输入 → 输出 FPS" if c.rife else "连接状态"
+        hud="采纳 → 提交 FPS" if c.rife else "连接状态"
         if c.vsr:
             hud=hud+" 和 RTX 状态" if c.rife else "外置 RTX 状态"
         self.hud_note.setText("左上角显示"+hud+"。关闭后仅提示启动、停止或出错。")
@@ -590,27 +623,22 @@ class VideoPane:
         self.sharp.setValue(c.sharpness)
         self.sharp.blockSignals(False)
         self.sharp_value.setText(f"锐化   {c.sharpness:2}")
-        self.guard_panel.setVisible(c.generate and not c.enlarge)
-        self.guard_note.setVisible(c.generate)
-        self.guard_note.setText(
-            "整窗放大会同时处理文字，可能增加口型延迟。弹幕多时可试「弹幕」预设。" if c.enlarge else
-            "日常保留底部 20% 的字幕，弹幕还会保留顶部 22%。换站后重新连接即可。" if c.follow_site else
-            "字幕也参与补帧。出现扭曲时，可保留底部或上下两块原画。" if c.bands=="none" else
-            ("底部 20%" if c.bands=="bottom" else "顶部 22% 和底部 20%")+"按原始帧率显示，运动时可能看到分界。")
+        self.guard_note.setText(self.guard_description())
         match=None
-        for key,(_,base,desc) in RECIPES.items():
-            same=replace(c,browser="any")==base
+        for key,(_,_,desc) in RECIPES.items():
+            same=c==self.effect_preset(key)
             self.recipes[key].setChecked(same)
             if same:
                 match=desc
-        self.context.setText(match or "自定义组合 · 点方案名可查看适用内容、限制和切换影响。")
+        self.context.setText(match or "自定义效果 · 选择预设会重设补帧和超分，保留文字保护。")
         self.preview.bands=self.site.protection if self.site and c.follow_site else c.bands
         self.preview.update()
         self.recipe.setText(title.label.removesuffix(" 优先")+"  ·  "+c.rate_text if c.generate and not c.adaptive else
                             c.rate_text if c.generate else scaler.label if c.scale else "保持原画")
+        protection=BANDS["auto"] if c.follow_site else "固定"+BANDS[c.protection]+"保护"
         self.recipe_info.setText("  +  ".join(([title.label] if c.generate and c.adaptive else [])+
                                  ([scaler.label] if c.scale and c.generate else [])+
-                                 ([BANDS[c.protection]] if c.bands!="none" else [])) or
+                                 ([protection] if c.bands!="none" else [])) or
                                  ("仅超分 · 保持窗口大小" if c.vsr else "仅超分 · 放大小窗" if c.scale else
                                   "仅补帧 · 保持原始画质" if c.generate else "尚未开启增强"))
         warning=self.archive_error or self.store.warning or self.sites.warning or self.hud_preference.warning
@@ -706,6 +734,7 @@ class VideoPane:
         self.wait_end=0
         if self.config.follow_site:
             self.sites=SiteStore(self.sites.path)
+            self.guard_note.setText(self.guard_description())
             self.session=VideoSession(self.config,requested,rules=self.sites.rules)
             self.preview.bands=self.config.bands
             self.render_example()
@@ -799,9 +828,12 @@ class VideoPane:
 
         headline = reading.title
         card = reading.detail
+        bands = self.site.protection if self.site else cfg.bands
         if self.connected:
-            headline = (self.site.summary if self.site else self.browser_name)+" · "+headline
-            bands = self.site.protection if self.site else cfg.bands
+            name = self.site.summary if self.site else self.browser_name
+            if not self.site and bands in MODES and not self.config.follow_site:
+                name += " · 固定"+MODES[bands]
+            headline = name+" · "+headline
             if bands in PROTECTION_HINTS:
                 card += "\n"+PROTECTION_HINTS[bands]
         card += "\n"+STOP+" 停止  ·  切出窗口自动停止"
@@ -813,7 +845,12 @@ class VideoPane:
         else:
             self.notice.revise(headline, card, reading.warn)
         if hud:
-            self.notice.compact(reading.compact, reading.warn)
+            text=reading.compact
+            if self.connected and bands in MODES:
+                origin=("未识别 · " if self.site and self.site.site=="未识别网站" else
+                        "自动" if self.site else "固定")
+                text=origin+MODES[bands]+"  ·  "+text
+            self.notice.compact(text, reading.warn)
 
     def event(self,data):
         kind=data["type"]

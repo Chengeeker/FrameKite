@@ -302,7 +302,8 @@ class Session(unittest.TestCase):
         w.process.poll.return_value=None
         s=vs.VideoSession(Video(generator="rife",scale=True,scaler="vsr"))
         with patch.object(bt.Browser,"focus_state",return_value="active"),patch.object(vs.win,"stop_requested",side_effect=[False,True]), \
-                patch.object(vs.win,"window_geometry",return_value=browser().geometry),patch.object(regions,"find_output",return_value=423):
+                patch.object(vs.win,"window_geometry",return_value=browser().geometry),patch.object(regions,"aligned",return_value=True), \
+                patch.object(regions,"find_output",return_value=423):
             s._watch(browser(),w)
         self.assertEqual(s.events.get_nowait()["type"],"rates")
         active=s.events.get_nowait()
@@ -316,7 +317,8 @@ class Session(unittest.TestCase):
             w.process.poll.return_value=None
             s=vs.VideoSession(Video(generator="rife"))
             with patch.object(bt.Browser,"focus_state",return_value="active"),patch.object(vs.win,"stop_requested",side_effect=[False,True]), \
-                    patch.object(vs.win,"window_geometry",return_value=browser().geometry),patch.object(regions,"find_output",return_value=423):
+                    patch.object(vs.win,"window_geometry",return_value=browser().geometry),patch.object(regions,"aligned",return_value=True), \
+                    patch.object(regions,"find_output",return_value=423):
                 s._watch(browser(),w)
             self.assertEqual(s.events.get_nowait()["type"],"rates")
             self.assertEqual(s.events.empty(),generated==0)

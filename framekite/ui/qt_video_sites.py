@@ -100,8 +100,8 @@ class SiteDialog(QDialog):
         outer=box(self,margin=(22,17,22,16),gap=8)
         outer.addWidget(label("网站规则","videoTitle"))
         outer.addWidget(label(
-            "日常保护下方字幕，弹幕还会保护顶部。未识别的网站默认用日常。"
-            if enabled else "当前使用固定方案。保存后，在视频页选择「自动」或把文字保护设为「按网站自动」。",
+            "日常保护下方字幕，弹幕还保护顶部。未识别时用日常。规则只改变文字保护。"
+            if enabled else "网站规则已暂停。请在「文字保护」选「按网站自动」，开启补帧并关闭整窗放大。",
             "videoNote",True))
         tabs=box(horizontal=True,gap=8)
         self.pages=QStackedWidget()

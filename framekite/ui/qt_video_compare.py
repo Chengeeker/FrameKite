@@ -91,8 +91,8 @@ def playback_page():
                 grid.addWidget(item,r,c,Qt.AlignRight)
         body.addLayout(grid)
     body.addSpacing(4)
-    body.addWidget(label("四种预设均选 2 倍。RIFE 按刷新率对齐，60 帧片源可按 180 帧调度。小窗前三项仅超分，RTX 在本次画布测试生效。","hint",True))
-    body.addWidget(label("2026 年 12 月 20 日的独立短测。网页动画、驱动和素材都会改变结果。未计耳机和显示器的物理延迟。","hint",True))
+    body.addWidget(label("日常和弹幕为 RIFE 4.6 的两种文字保护，电影优先用 RIFE 4.25，直播用 LSFG 4。全屏默认选 2 倍，RIFE 按刷新率对齐。","hint",True))
+    body.addWidget(label("2026 年 12 月 20 日独立短测，早于顶部弹幕改由浏览器直接显示。小窗前三项仅超分。未计耳机和显示器的物理延迟。","hint",True))
     body.addStretch(1)
     return scroll
 
@@ -129,7 +129,7 @@ class VideoCompare(QDialog):
         self.samples=[]
         for title,rows,description in (
             ("30 帧视频换字幕时，生成的中间帧会怎样？",TEXT_ROWS,
-             "同一段自制视频由 Edge 解码，RIFE 4.6 生成中间帧。注意两句混合的笔画。保护后显示相邻原帧，文字更完整，保护区运动也会保留原节奏。"),
+             "用 Edge 解码的自制视频对比字形。RIFE 保护下方字幕时取相邻原帧。顶部弹幕现由浏览器直接显示，滚动速度请在播放时观察。"),
             ("同一张 1080p 测试图放大到 1440p",SCALE_ROWS,
              "对比小字、圆弧和斜线边缘。LS1 和 NIS 使用锐化 1。以下是固定图案的局部，实际视频效果还取决于片源和运动。")):
             scroll,page=scroll_page()

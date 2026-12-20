@@ -10,6 +10,7 @@ gdi.CreateRectRgn.argtypes = (c.c_int,)*4
 gdi.DeleteObject.argtypes = (w.HANDLE,)
 gdi.GetRgnBox.argtypes = (w.HANDLE,c.POINTER(w.RECT))
 win.user.SetWindowRgn.argtypes = (w.HWND,w.HANDLE,w.BOOL)
+win.user.ShowWindowAsync.argtypes = (w.HWND, c.c_int)
 win.user.GetWindowRgn.argtypes = (w.HWND,w.HANDLE)
 
 
@@ -79,6 +80,27 @@ def read_region(hwnd):
         return box.left,box.top,box.right,box.bottom
     finally:
         gdi.DeleteObject(region)
+
+
+def withdraw_lossless(source, worker):
+    """On resize, request that only our LS video child hide before it shuts down."""
+    if worker.pid == source.pid or worker.process.poll() is not None:
+        return
+    output = find_output(worker.pid, False)
+    if (output and output != source.hwnd and worker.process.poll() is None
+            and is_output(output, worker.pid, False)):
+        # Post SW_HIDE. Never wait on another process's window procedure.
+        win.user.ShowWindowAsync(output, 0)
+
+
+def live_top(output, pid, size):
+    """Verify the worker left room for the browser's own scrolling comments."""
+    width, height = size
+    if is_output(output, pid, True):
+        region = read_region(output)
+        if region == (0, round(height * .22), width, height):
+            return region
+    raise RuntimeError("顶部弹幕区域未就绪，已回到浏览器原画。")
 
 
 def apply(source, destination, worker_pid, rife, mode):

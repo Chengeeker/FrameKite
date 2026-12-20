@@ -5,7 +5,7 @@ using namespace Microsoft.CodeAnalysis.CSharp
 using namespace System.Collections.Generic
 using namespace System.IO
 [CmdletBinding()]
-param([Parameter(Mandatory)][switch]$VideoOnly,[switch]$IncludeSelfTest,[switch]$SurfaceTrial,
+param([Parameter(Mandatory)][switch]$VideoOnly,[switch]$IncludeSelfTest,
       [string]$InteropPath='C:\Program Files\dotnet\packs\Microsoft.NETCore.App.Ref\8.0.30\analyzers\dotnet\cs')
 $ErrorActionPreference='Stop'
 if (!$VideoOnly -or [Environment]::Version.Major -ne 10) { throw 'Use PowerShell 7.6 -VideoOnly' }
@@ -40,9 +40,8 @@ $trees.Add([CSharpSyntaxTree]::ParseText($globalUsings))
 $custom=Join-Path $projectRoot 'native\video'
 $units=@('BrowserEffects.cs')
 # The offline pair-only test DLL never connects a browser or runs its timeline.
-if (!$IncludeSelfTest) { $units+=@('BrowserCadence.cs','VerifyCadence.cs') }
+if (!$IncludeSelfTest) { $units+=@('BrowserCadence.cs','VerifyCadence.cs','BrowserSurface.cs') }
 if ($IncludeSelfTest) { $units+='VideoSelfTest.cs' }
-if ($SurfaceTrial) { $units+='BrowserSurface.cs' }
 foreach ($name in $units) {
     $trees.Add([CSharpSyntaxTree]::ParseText([File]::ReadAllText((Join-Path $custom $name)),$null,$name))
 }
@@ -212,7 +211,7 @@ try {
                     }
                 }
             }
-            if ($SurfaceTrial) {
+            if (!$IncludeSelfTest) {
                 switch ($entry.Name) {
                     'OverlayWindow.cs' {
                         $code=Edit-VideoSource $code 'sealed class OverlayWindow' 'sealed partial class OverlayWindow'
@@ -325,12 +324,7 @@ try {
         [void][Reflection.Assembly]::LoadFrom($file)
         [InterpolatIt.Core.Pipeline.InterpolationSession]::VerifyBrowserCadence()
         [Console]::WriteLine('Verified browser cadence, text-only rejection and submitted frame counts.')
-    }
-    if ($SurfaceTrial) {
         [InterpolatIt.Core.Presentation.VerifySurface]::Run()
         [Console]::WriteLine('Verified browser layout changes, idle limits and live top band.')
-        $trial=Join-Path $projectRoot '.local\pack\video-check'
-        [void][Directory]::CreateDirectory($trial)
-        [File]::Copy($file,(Join-Path $trial ([Path]::GetFileName($file))),$false)
     }
 } finally { $out.Dispose() }

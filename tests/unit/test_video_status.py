@@ -239,6 +239,7 @@ class VideoProgressTests(unittest.TestCase):
                 patch.object(video_session.time, "monotonic", side_effect=clock.__next__), \
                 patch.object(video_session.win, "window_geometry", return_value=browser().geometry), \
                 patch.object(video_regions, "find_output", return_value=423), \
+                patch.object(video_regions, "aligned", return_value=True), \
                 patch.object(video_regions, "cloaked", side_effect=cloaked):
             guard.return_value.state.return_value = "active"
             session._watch(browser(), worker)
@@ -262,7 +263,7 @@ class VideoProgressTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "停止回报"):
             self.watch([0, 11], [self.frame, None], [False])
         with self.assertRaisesRegex(RuntimeError, "有效的生成帧"):
-            self.watch([0, 25], [dict(self.frame, generated=0)] * 2, [])
+            self.watch([0, 25], [dict(self.frame, generated=0)] * 2, [True, True])
 
     def test_rtx_only_passthrough_is_visible_and_enhanced(self):
         cfg = Video(generate=False, scale=True, scaler="vsr")

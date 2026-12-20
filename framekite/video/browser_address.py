@@ -58,6 +58,30 @@ def selected(hwnd, pid):
             and USER.GetWindowThreadProcessId(hwnd, REF(owner)) and owner.value == pid)
 
 
+def _document_or_bar(current, key, first, address):
+    # Chromium sometimes exposes Document before its Value provider. Retry
+    # within this one helper and its existing timeout, never poll during play.
+    for attempt in range(2):
+        if not current():
+            return ""
+        try:
+            doc = first(30003, 50030)
+            value = address(doc, False) if doc else None
+        except OSError:
+            value = None  # Accessibility tree was rebuilt while entering fullscreen.
+        if value is not None:
+            # An explicit non-web / invalid address is final. Do not substitute
+            # a page title, subframe, search query or a previously visited host.
+            return value if current() else ""
+        if not attempt:
+            time.sleep(.09)
+    if key in ("chrome", "edge", "brave") and current():
+        bar = first(30012, "OmniboxViewViews")
+        if bar and current():
+            return address(bar, True) or ""
+    return ""
+
+
 def read_host(hwnd, pid, key):
     """Read the visible top-level document value, including in player fullscreen."""
     if not selected(hwnd, pid):
@@ -99,11 +123,14 @@ def read_host(hwnd, pid, key):
                 invoke(element, 10, (c.c_int, prop), (PTR, REF(v)))
                 if v.vt == 8 and v.value.string:
                     raw = c.wstring_at(v.value.string, min(32769, AUT.SysStringLen(v.value.string)))
-                    if raw:
+                    if raw.strip():
                         return hostname(raw, bare=bare)
+            except OSError:
+                # Some providers expose only LegacyIAccessible.Value.
+                continue
             finally:
                 AUT.VariantClear(REF(v))
-        return ""
+        return None  # No value yet. Distinct from an explicitly rejected URL.
 
     OLE.CoInitializeEx(None, 0)
     try:
@@ -114,20 +141,7 @@ def read_host(hwnd, pid, key):
         root = result(automation, 6, (w.HWND, hwnd))
         if not root:
             return ""
-        doc = first(30003, 50030)  # ControlType.Document, never a page text box
-        if not doc and selected(hwnd, pid):
-            # Chromium can enable accessibility on demand on the first query.
-            time.sleep(.09)
-            doc = first(30003, 50030)
-        if doc:
-            return address(doc, False)
-        # Only native browser controls have this class. Never search for the
-        # first editable field or use the title as a substitute for the URL.
-        if key in ("chrome", "edge", "brave") and selected(hwnd, pid):
-            bar = first(30012, "OmniboxViewViews")
-            if bar:
-                return address(bar, True)
-        return ""
+        return _document_or_bar(lambda: selected(hwnd, pid), key, first, address)
     finally:
         for obj in reversed(refs):
             invoke(obj, 2)  # Release

@@ -172,6 +172,37 @@ class RuleFiles(unittest.TestCase):
         self.assertFalse(self.path.exists())
 
 
+class DocumentSelection(unittest.TestCase):
+    def probe(self, elements, values, key="chrome", current=lambda: True):
+        first = Mock(side_effect=elements)
+        read = Mock(side_effect=values)
+        with patch.object(address.time, "sleep"):
+            result = address._document_or_bar(current,key,first,read)
+        return result, first, read
+
+    def test_empty_document_at_start_gets_one_retry(self):
+        for first in (None, OSError("stale document")):
+            value, query, read = self.probe([1,2], [first,"www.bilibili.com"])
+            self.assertEqual(value, "www.bilibili.com")
+            self.assertEqual(query.call_count,2)
+            read.assert_called_with(2,False)
+
+    def test_only_native_address_bar_can_resolve_an_empty_document(self):
+        value, query, read = self.probe([1,2,3],[None,None,"live.bilibili.com"])
+        self.assertEqual(value, "live.bilibili.com")
+        query.assert_called_with(30012, "OmniboxViewViews")
+        read.assert_called_with(3,True)
+        value, query, _ = self.probe([1,2],[None,None],"firefox")
+        self.assertEqual((value,query.call_count),("",2))
+
+    def test_never_fallback_on_rejected_scheme_or_change_of_focus(self):
+        value, query, _ = self.probe([1],[""])
+        self.assertEqual((value,query.call_count),("",1))
+        for sequence in ([None],["bilibili.com"]):
+            value, query, _ = self.probe([1],sequence,current=Mock(side_effect=[True,False]))
+            self.assertEqual((value,query.call_count),("",1))
+
+
 class SiteSession(unittest.TestCase):
     def exercise(self,cfg,host="",rules=None,states=("active","active"),cancel=False,full=True):
         source=browser(full)
@@ -210,6 +241,43 @@ class SiteSession(unittest.TestCase):
             self.assertEqual(current.site.protection,bands)
             self.assertTrue(cfg.follow_site)
             self.assertFalse(done["error"])
+
+    def test_reopen_keeps_auto_separate_from_each_sessions_resolved_protection(self):
+        with tempfile.TemporaryDirectory(dir=LOCAL) as folder:
+            path=Path(folder)/"video.json"
+            for saved in (AUTO_VIDEO.changed(multiple=4,scale=True,scaler="vsr"),
+                          AUTO_VIDEO.changed(generator="ls",multiple=6,adaptive=True,target=180)):
+                VideoStore(path).save("video",saved)
+                before=path.read_bytes()
+                for host,band in (("www.bilibili.com","both"),("www.youtube.com","bottom")):
+                    cfg=VideoStore(path).current
+                    self.assertEqual(cfg,saved)
+                    current,query,launch,done=self.exercise(cfg,host)
+                    self.assertFalse(done["error"])
+                    query.assert_called_once()
+                    launch.assert_called_once_with(replace(saved,protection=band),browser())
+                    self.assertEqual(current.config.bands,band)
+                    self.assertTrue(cfg.follow_site)
+                    self.assertEqual(path.read_bytes(),before)
+
+    def test_manual_choice_survives_tuning_enlargement_and_restart(self):
+        with tempfile.TemporaryDirectory(dir=LOCAL) as folder:
+            path=Path(folder)/"video.json"
+            for mode in ("both","bottom","none"):
+                manual=DEFAULT_VIDEO.changed(protection=mode)
+                VideoStore(path).save("video",manual)
+                cfg=VideoStore(path).current.changed(multiple=3,scale=True,scaler="vsr")
+                enlarged=cfg.changed(generator="ls",scaler="anime",scale=True)
+                self.assertEqual(enlarged.bands,"none")
+                self.assertEqual(enlarged.protection,mode)
+                restored=enlarged.changed(scale=False)
+                VideoStore(path).save("video",restored)
+                current,query,launch,done=self.exercise(VideoStore(path).current,"www.bilibili.com")
+                query.assert_not_called()
+                self.assertFalse(done["error"])
+                self.assertIsNone(current.site)
+                self.assertEqual(current.config.bands,mode)
+                launch.assert_called_once_with(restored,browser())
 
     def test_saved_builtin_changes_and_resets_reach_the_next_session(self):
         cfg=AUTO_VIDEO.changed(generator="quality",multiple=3,scale=True,scaler="vsr")

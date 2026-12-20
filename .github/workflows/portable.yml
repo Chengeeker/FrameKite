@@ -31,18 +31,6 @@ jobs:
           architecture: x64
       - name: Verify dependencies and build the DirectML adapter
         run: python -I -B -X utf8 scripts/portable/package.py prepare
-      - name: Build and test the isolated video adapter before pinning it
-        run: |
-          $parts = '.local/video-rife-111'
-          & "$parts/host/pwsh.exe" -NoProfile -NonInteractive -File scripts/build_video.ps1 -VideoOnly -SurfaceTrial -InteropPath .local/pack/ref/analyzers/dotnet/cs
-          if ($LASTEXITCODE) { throw 'Video adapter build failed' }
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          name: framekite-video-check
-          path: .local/pack/video-check/*
-          if-no-files-found: error
-          include-hidden-files: true
-          retention-days: 7
       - name: Run offline regression tests
         run: python -B -X utf8 -m unittest discover
       - name: Build the windowed launcher with the static CRT

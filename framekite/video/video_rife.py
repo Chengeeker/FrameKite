@@ -53,6 +53,7 @@ class Worker:
     def __init__(self,browser,cfg):
         self.messages=queue.SimpleQueue()
         self.job=None
+        self.stalled=False
         if not browser.still_selected() or not browser_target.matches(*browser.target):
             raise RuntimeError("目标浏览器已切换。")
         self.process=subprocess.Popen(command(browser,cfg),cwd=APP,creationflags=subprocess.CREATE_NO_WINDOW,
@@ -96,7 +97,9 @@ class Worker:
             except OSError:
                 pass
         try:
-            self.process.wait(timeout=6)
+            # A stale covering window must step aside even when Present or
+            # device teardown hangs. Only this worker owns the process handle.
+            self.process.wait(timeout=.40 if self.stalled else 6)
         except subprocess.TimeoutExpired:
             self.process.terminate()
             self.process.wait(timeout=3)

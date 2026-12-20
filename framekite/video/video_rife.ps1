@@ -40,7 +40,7 @@ try {
         'Microsoft.Windows.AI.MachineLearning.Projection')) {
         [void][Reflection.Assembly]::LoadFrom((Join-Path $dir ($component+'.dll')))
     }
-    $sha='01A2A0DB57E9028C543431ACC35E62A04BD7350DEF5328F40293C675CCC4B8A3'
+    $sha='33E73E6A26728230CDB25492B48ADD354649155E6303B0A743B5EF9677ABBCBC'
     if ($CheckPairs) {
         if ($WindowId -or $OwnerId) { throw 'No live window allowed in diagnostics.' }
         $sha='3730CCBA2BDD0C3B7C3B554FC26BF2056E074876CA116F566E162C08E361E7D7'

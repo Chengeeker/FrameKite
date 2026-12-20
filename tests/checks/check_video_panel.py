@@ -72,17 +72,20 @@ def check_sizes(p):
             v.recipes[key].click()
             pump()
             assert v.recipes[key].isChecked()
-            assert v.config==replace(qt_video.RECIPES[key][1],browser=v.config.browser)
+            assert v.config==replace(qt_video.RECIPES[key][1],browser=v.config.browser,protection="auto")
+            assert v.guards["auto"].isChecked()
             assert v.preview.bands==v.config.bands
             assert v.scroll.horizontalScrollBar().maximum()==0
             assert v.action.isVisible() and v.preview.height()>=74
             assert v.recipe.width()>=v.recipe.fontMetrics().horizontalAdvance(v.recipe.text()),(width,v.recipe.text(),v.recipe.width())
-            for btn in [v.action,v.fg_button,v.sr_button,v.fixed,v.browser,v.protect,v.rules_button,*v.recipes.values()]:
+            for btn in [v.action,v.fg_button,v.sr_button,v.fixed,v.browser,v.rules_button,
+                        *v.guards.values(),*v.recipes.values()]:
                 if btn.isVisible():
                     assert btn.width()>=btn.fontMetrics().horizontalAdvance(btn.text()),(width,btn.text(),btn.width())
             assert v.form.width()<=v.scroll.viewport().width()
-            assert v.guard_panel.isVisible()==(v.config.generate and not v.config.enlarge)
-            assert v.example.isVisible()==(height>=570 and key in ("auto","daily","text","anime"))
+            assert all(b.isVisible() and b.accessibleDescription() for b in v.guards.values())
+            assert v.guard_note.height()>=v.guard_note.heightForWidth(v.guard_note.width())-1
+            assert v.example.isVisible()==(height>=570 and key in ("normal","anime"))
             if v.example.isVisible():
                 assert not v.example_image.pixmap().isNull() and v.example_image.accessibleName()
                 assert v.example_image.pixmap().deviceIndependentSize().width()<=v.example_image.width()+1
@@ -96,8 +99,9 @@ def check_sizes(p):
 def check_sites(v):
     from framekite.ui.qt_video_sites import SiteDialog
     from framekite.video.video_profiles import SiteStore
-    assert v.config.follow_site and v.recipes["auto"].isChecked()
+    assert v.config.follow_site and v.guards["auto"].isChecked()
     assert not v.sites.path.exists()
+    assert "B 站用弹幕" in v.guard_note.text() and "YouTube 用日常" in v.guard_note.text()
     def open_dialog(test):
         done=[]
         def exercise():
@@ -134,6 +138,7 @@ def check_sites(v):
     open_dialog(add)
     initial={"www.bilibili.com":"bottom","demo.localhost":"both"}
     assert v.sites.rules==initial and SiteStore(v.sites.path).rules==initial
+    assert "B 站用日常" in v.guard_note.text()
     assert b"private" not in v.sites.path.read_bytes()
     def sizes(d):
         d.custom_tab.click()
@@ -208,6 +213,7 @@ def check_sites(v):
     open_dialog(builtin_edits)
     changed={"demo.localhost":"bottom","bilibili.com":"bottom","youtube.com":"both"}
     assert SiteStore(v.sites.path).rules==changed
+    assert "B 站用日常" in v.guard_note.text() and "YouTube 用弹幕" in v.guard_note.text()
     def individual(d):
         assert d.builtins["youtube.com"].buttons["both"].isChecked()
         d.builtins["youtube.com"].reset.click()
@@ -231,9 +237,10 @@ def check_sites(v):
     open_dialog(lambda d:(d.reset_all.click(),d.save_button.click()))
     assert SiteStore(v.sites.path).rules=={"demo.localhost":"bottom"}
     assert classify("www.bilibili.com",v.sites.rules).protection=="both"
-    assert v.config.follow_site
+    assert v.config.follow_site and "B 站用弹幕" in v.guard_note.text()
     pick(v.fixed,3)
-    assert v.config.follow_site
+    assert v.config.follow_site and v.guards["auto"].isChecked()
+    assert "自定义效果" in v.context.text() and "B 站用弹幕" in v.guard_note.text()
     with patch.object(qt_video.VideoSession,"start"):
         v.action.click()
         s=v.session
@@ -250,10 +257,50 @@ def check_sites(v):
         v.tick()
         assert v.rules_button.isEnabled() and "弹幕" in v.previous.text()
         assert v.config.multiple==3 and v.config.follow_site
-    v.recipes["daily"].click()
+    before=v.config
+    v.guards["bottom"].click()
     assert not v.config.follow_site and not v.previous.isVisible()
-    pick(v.protect,"auto")
-    assert v.recipes["auto"].isChecked()
+    assert v.config==replace(before,protection="bottom")
+    v.guards["auto"].click()
+    assert v.guards["auto"].isChecked() and v.config==before
+
+
+def check_protection(v):
+    # An older saved "both" preference is indistinguishable from a deliberate
+    # choice. Keep it, even when LSFG, VSR or a new multiplier is selected.
+    rules=v.sites.path.read_bytes()
+    v.guards["both"].click()
+    assert "所有网站" in v.guard_note.text() and "网站规则暂停" in v.guard_note.text()
+    v.recipes["live"].click()
+    assert v.config.generator=="ls" and v.guards["both"].isChecked()
+    pick(v.fixed,6)
+    ls=v.config
+    v.guards["auto"].click()
+    assert v.config==replace(ls,protection="auto") and v.config.follow_site
+    pick(v.rate_mode,True)
+    pick(v.target_rate,180)
+    assert v.config.follow_site and v.guards["auto"].isChecked()
+    v.recipes["normal"].click()
+    pick(v.fixed,4)
+    dialog_action(v,v.sr_button,"vsr",SCALING)
+    tuned=v.config
+    assert tuned.vsr and tuned.follow_site and v.guards["auto"].isChecked()
+    for mode in ("none","both","bottom","auto"):
+        v.guards[mode].click()
+        assert [k for k,b in v.guards.items() if b.isChecked()]==[mode]
+        assert v.config==replace(tuned,protection=mode)
+        v.persist()
+        assert VideoStore(v.store.path).current==v.config
+    v.fg.click()
+    assert not v.config.follow_site and v.guards["auto"].isChecked() and "暂停" in v.guard_note.text()
+    v.fg.click()
+    assert v.config==tuned and "B 站用弹幕" in v.guard_note.text()
+    dialog_action(v,v.sr_button,"ls1",SCALING)
+    assert v.config.enlarge and not v.config.follow_site and "整窗放大" in v.guard_note.text()
+    assert v.guards["auto"].isChecked()
+    v.sr.click()
+    assert v.config.follow_site and v.config.multiple==4
+    assert v.sites.path.read_bytes()==rules
 
 
 def check_samples(v):
@@ -310,19 +357,22 @@ def check(p,game_file,hotkey):
     assert hotkey.call_args.args[-2:]==(0x4003,0x78)
     assert not any(s.isEnabled() for s in p.game_shortcuts)
     check_sites(v)
+    check_protection(v)
     pick(v.browser,"edge")
     check_sizes(p)
     check_samples(v)
-    v.recipes["daily"].click()
+    v.recipes["normal"].click()
+    v.guards["bottom"].click()
     assert v.example_key[0]=="video-89-guard"
-    pick(v.protect,"none")
+    v.guards["none"].click()
     assert v.example_key[0]=="video-89-all"
     v.recipes["anime"].click()
     assert v.example_key[0]=="ls-6"
     check_samples(v)
     v.fg.click()
     assert v.config.generate and v.config.scale and v.config.generator=="ls"
-    v.recipes["daily"].click()
+    v.recipes["normal"].click()
+    v.guards["bottom"].click()
     v.fg.click()
     dialog_action(v,v.sr_button,"anime",SCALING)
     dialog_action(v,v.fg,None,GENERATION)
@@ -344,7 +394,7 @@ def check(p,game_file,hotkey):
     assert v.config.rife and not v.config.adaptive and v.config.multiple==4
     assert [x.data() for x in v.fixed.menu().actions() if x.isVisible()]==[2,3,4]
     pick(v.fixed,3)
-    pick(v.protect,"both")
+    v.guards["both"].click()
     dialog_action(v,v.sr_button,"vsr",SCALING)
     assert v.config.vsr and v.config.rife
     v.fg.click()
@@ -371,7 +421,7 @@ def check(p,game_file,hotkey):
     assert v.config.generator=="ls" and v.config.scale
     v.recipes["film"].click()
     assert v.config.browser=="edge"
-    pick(v.protect,"both")
+    v.guards["both"].click()
     v.persist()
     assert v.store.path.name=="video.json"
     assert VideoStore(v.store.path).current==v.config
@@ -420,6 +470,7 @@ def check(p,game_file,hotkey):
         s._emit("rates",model="rife-v4.6",source=29.98,fps=59.94,shown=50,generated=26)
         v.tick()
         assert "停止" in v.action.text() and "59.9" in v.detail.text()
+        assert "固定弹幕" in v.status.text()
         p._primary()
         assert s.cancel.is_set() and not v.action.isEnabled()
         s._emit("done",reason="用户停止",error="")
@@ -454,7 +505,8 @@ def check(p,game_file,hotkey):
     with patch.object(win.user,"GetForegroundWindow",return_value=776), \
             patch.object(win,"bounds",return_value=((0,0),(2560,1440))), \
             patch.object(qt_video.VideoSession,"start"):
-        v.recipes["auto"].click()
+        v.recipes["normal"].click()
+        v.guards["auto"].click()
         assert v.hud_toggle.isChecked()
         v.action.click()
         s=v.session
@@ -467,7 +519,8 @@ def check(p,game_file,hotkey):
         s._emit("active",name="Chrome",engine="RIFE 4.6")
         v.tick()
         assert "60.0" in v.notice.message.text()
-        assert "顶部 22% 和底部 20%" in v.notice.message.text()
+        assert "顶部 22% 的弹幕由浏览器直接显示" in v.notice.message.text()
+        assert "底部 20% 保护字幕" in v.notice.message.text()
         s._emit("rates",source=30,fps=60,shown=50,generated=25,model="rife-v4.6")
         v.tick()
         assert v.last["generated"]==25
@@ -478,6 +531,7 @@ def check(p,game_file,hotkey):
         v.notice.until=0
         v.tick()
         assert v.notice.small and v.notice.isVisible() and "58.5" in v.notice.title.text()
+        assert "自动弹幕" in v.notice.title.text()
         s._emit("rates",source=30,fps=60,shown=42,generated=21,state="Bypass")
         v.tick()
         assert "未补帧" in v.notice.title.text() and "FPS" not in v.notice.title.text()
@@ -565,7 +619,8 @@ def check(p,game_file,hotkey):
         s._emit("done",reason="测试结束",error="")
         v.tick()
         assert "上次连接" in v.previous.text() and "FPS" not in v.previous.text()
-        v.recipes["auto"].click()
+        v.recipes["normal"].click()
+        v.guards["auto"].click()
         v.persist()
     v.notice.clear()
     return v.config
@@ -613,6 +668,21 @@ def main():
             restored._poll()
             pump()
             assert not restored.isVisible() and not restored.video.registered
+        # Opening an older manual preference must never opt into a host lookup.
+        prefs=VideoStore(restored.video.store.path)
+        prefs.save("video",qt_video.AUTO_VIDEO.changed(protection="both"))
+        previous=prefs.path.read_bytes()
+        fixed=panel.Panel(panel.ProfileStore(path))
+        fixed.show()
+        pump()
+        try:
+            assert fixed.video.guards["both"].isChecked() and fixed.video.recipes["normal"].isChecked()
+            assert not fixed.video.config.follow_site and "网站规则暂停" in fixed.video.guard_note.text()
+            assert "固定弹幕" in fixed.video.recipe_info.text()
+        finally:
+            fixed.close()
+            pump()
+        assert prefs.path.read_bytes()==previous and path.read_bytes()==original
         assert not errors,errors
     print("视频面板回归通过",app.devicePixelRatio())
 

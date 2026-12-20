@@ -35,6 +35,7 @@ def preflight(config):
 
 
 _REOPEN = object()
+_STALLED = object()
 
 
 def window_mode(config, browser):
@@ -64,6 +65,35 @@ def prepare_window(config, browser):
     if mode == "window":
         raise RuntimeError("当前已占满屏幕。请用较小的独立播放窗口放大，或关闭超分只补帧。")
     raise RuntimeError("LSFG 单独补帧请先全屏播放。小窗可改用 RIFE，或开启小黄鸭超分。")
+
+
+class OutputGuard:
+    """A reporting worker can still have a frozen fullscreen surface on top."""
+    def __init__(self):
+        self.shown = 0
+        self.changed = self.misaligned = None
+
+    def report(self, event, now):
+        count = event.get("shown", 0)
+        if count > self.shown:
+            self.changed = now
+        self.shown = count
+
+    def stuck(self, covering, aligned, now):
+        # Never time out a paused browser which is already showing through.
+        if not covering:
+            self.changed = self.misaligned = None
+            return False
+        if self.changed is None:
+            self.changed = now
+        if aligned:
+            self.misaligned = None
+        elif self.misaligned is None:
+            self.misaligned = now
+        # A frame may arrive while a resize is being observed. Allow two
+        # geometry polls, and about three 360 ms reports for a stalled swap chain.
+        return (self.misaligned is not None and now - self.misaligned >= .28
+                or now - self.changed >= 1.15)
 
 
 class Resize:
@@ -188,6 +218,7 @@ class VideoSession:
 
     def _run_window(self, browser):
         wait = window_mode(self.config, browser)
+        last_recovery = None
         while not self._stop():
             if wait:
                 browser = self._wait_size(browser)
@@ -198,6 +229,15 @@ class VideoSession:
                 prepare_window(self.config, browser)
             with open_worker(self.config,browser) as worker:
                 result = self._watch(browser,worker)
+                if result is _REOPEN and not self.config.video_core and not self.config.magpie:
+                    regions.withdraw_lossless(browser, worker)
+            if result is _STALLED:
+                # Retry a failed output once, never keep reopening an unusable one.
+                now = time.monotonic()
+                if last_recovery is not None and now-last_recovery < 15:
+                    raise RuntimeError("画面未能恢复，已回到浏览器原画。请重新开启增强。")
+                last_recovery = now
+                result = _REOPEN
             if result is not _REOPEN:
                 return result
             # Always finish closing the previous worker before opening another.
@@ -217,6 +257,7 @@ class VideoSession:
         last_report=None
         current=browser.geometry
         progress=VideoProgress()
+        surface=OutputGuard()
         guard=browser_target.FocusGuard(browser,worker.pid)
         while not self._stop():
             focus=guard.state()
@@ -244,7 +285,7 @@ class VideoSession:
             exited=worker.process.poll() is not None
             if now>=next_poll or events or exited:
                 current=win.window_geometry(*browser.target)
-            if current and current[:4]!=browser.geometry[:4]:
+            if current and current!=browser.geometry:
                 if browser.caption is None:
                     return "无法确认原网页，增强已停止"
                 browser=replace(browser,geometry=current,display=win.bounds(browser.hwnd,None,True)[1])
@@ -282,6 +323,8 @@ class VideoSession:
                         self._emit("paused")
                     if event["type"]=="rates":
                         last_report=now
+                        if cfg.video_core:
+                            surface.report(event,now)
                         if event.get("protection","none")!=cfg.bands:
                             raise RuntimeError("文字保护未按所选方式生效，请重新启动。")
                         if resize is not None and not resize.fresh(event,now):
@@ -309,20 +352,31 @@ class VideoSession:
                     hwnd=worker.output()
                     ready=bool(hwnd)
                 else:
-                    hwnd=regions.find_output(worker.pid,cfg.video_core) if ready else None
+                    # Check the real private output even if Resize.fresh is waiting
+                    # for a second report or no new interpolation has arrived.
+                    inspect = ready or cfg.video_core
+                    hwnd=regions.find_output(worker.pid,cfg.video_core) if inspect else None
                 # A live DirectML worker can deliberately cloak its output for a pause,
                 # a cadence change or a model rebuild. Only the initial wait is bounded
                 # by the connection timeout. A dead worker must still time out.
                 if started and cfg.video_core and last_report is not None and now-last_report>10:
+                    worker.stalled=True
                     raise RuntimeError("视频引擎已停止回报，请重新启动增强。")
-                visible=bool(hwnd and ready and not regions.cloaked(hwnd))
+                covering=bool(hwnd and not regions.cloaked(hwnd))
+                visible=covering and ready
+                aligned=not (cfg.video_core and covering) or regions.aligned(browser.hwnd,hwnd)
+                visible=visible and aligned
+                if cfg.video_core and surface.stuck(covering,aligned,now):
+                    worker.stalled=True
+                    self._resizing(browser)
+                    return _STALLED
                 if visible and cfg.video_core:
                     visible=progress.pending(cfg,now) is None and (
                         bool(announced) or progress.confirming(cfg,now))
                 if resize is not None:
                     # Never accept the old top-left rectangle. RIFE normally follows
                     # WGC in place. Reopen only if its geometry fails to converge.
-                    if not visible or not regions.aligned(browser.hwnd,hwnd):
+                    if not visible:
                         if now-resize.since>5 and (resize.base is None or
                                 (ready and progress.pending(cfg,now) is None)):
                             return _REOPEN
@@ -334,7 +388,19 @@ class VideoSession:
                 if visible:
                     hidden_since=None
                     region=None
-                    if cfg.bands!="none" and not cfg.rife:
+                    if cfg.rife and cfg.bands=="both" and hwnd!=announced:
+                        # The opening belongs to the RIFE window. Never alter the browser.
+                        try:
+                            region=regions.live_top(hwnd, worker.pid, browser.geometry[2:4])
+                        except RuntimeError:
+                            # The browser can resize again between sampling its bounds
+                            # and reading the worker's region. Re-evaluate that change.
+                            if win.window_geometry(*browser.target)==browser.geometry:
+                                raise
+                            next_poll=now
+                            self.cancel.wait(.025)
+                            continue
+                    elif cfg.bands!="none" and not cfg.rife:
                         region=regions.apply(browser,hwnd,worker.pid,False,cfg.bands)
                     if hwnd!=announced:
                         self._emit("active",name=browser.name,source=browser.target,output=hwnd,
