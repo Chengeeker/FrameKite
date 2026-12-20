@@ -46,6 +46,14 @@ def bounds(hwnd):
     return rect.left,rect.top,rect.right,rect.bottom
 
 
+def aligned(source, output):
+    """After a resize, confirm both DWM rectangles, including their origins."""
+    try:
+        return all(abs(a-b) <= 2 for a,b in zip(bounds(source), bounds(output)))
+    except RuntimeError:
+        return False
+
+
 def protected_area(source,output,mode):
     if mode not in ("bottom","both"):
         raise ValueError("字幕保护模式无效。")

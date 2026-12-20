@@ -75,6 +75,13 @@ class Browser:
     def fullscreen(self):
         return all(abs(a-b) <= 2 for a,b in zip(self.geometry[:2], self.display))
 
+    def same_page(self, other):
+        """Pin the browser window and caption, allowing size and display changes."""
+        return (isinstance(other, Browser) and self.caption is not None
+                and self.target == other.target
+                and self.key == other.key and self.path == other.path
+                and self.caption == other.caption)
+
     def still_selected(self):
         return self.focus_state()=="active"
 
@@ -154,8 +161,9 @@ def wait_selected(cancel, *, only="any", requested=None, timeout=15):
             return None
         current = foreground(allowed, only=only)
         if requested is not None:
-            selected=current if isinstance(requested,Browser) else (current.target if current else None)
-            if selected!=requested:
+            matches = ((current == requested or requested.same_page(current))
+                       if isinstance(requested, Browser) else current and current.target == requested)
+            if not matches:
                 raise RuntimeError("播放窗口或页面已变化，请在目标页面重新启动。")
         if current is None or current != candidate:
             candidate, since = current, time.monotonic()

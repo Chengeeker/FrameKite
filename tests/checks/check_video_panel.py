@@ -489,9 +489,26 @@ def check(p,game_file,hotkey):
         s._emit("active",name="Chrome",engine="RIFE 4.6")
         v.tick()
         assert v.notice.small and "159.1" in v.notice.title.text()
-        s._emit("done",reason="播放窗口尺寸已变化，请重新开始",error="")
+        # Changing size invalidates both the old rate and its cumulative counters.
+        s._emit("resizing",name="Chrome",hwnd=776,mode="resize")
         v.tick()
-        assert "尺寸已变化" in v.notice.message.text() and "159.1" in v.previous.text()
+        assert v.session is s and not v.connected and not v.progress.data and not v.last
+        assert v.notice.small and "适配" in v.notice.title.text() and "FPS" not in v.notice.title.text()
+        s._emit("rates",state="Starting",source=60,fps=150.0,shown=123,generated=70)
+        s._emit("paused")
+        s._emit("connecting",name="Chrome",hwnd=776)
+        v.tick()
+        assert "适配" in v.status.text() and "适配" in v.notice.title.text() and not v.last
+        s._emit("rates",state="Interpolating",source=30,fps=59.4,shown=22,generated=10)
+        v.tick()
+        assert "FPS" not in v.notice.title.text() and not v.last
+        s._emit("active",name="Chrome",engine="RIFE 4.6")
+        v.tick()
+        assert v.session is s and v.notice.small and "59.4" in v.notice.title.text()
+        assert v.preview.bands=="both" and v.last["generated"]==10
+        s._emit("done",reason="网页标题变化，增强已停止",error="")
+        v.tick()
+        assert "标题变化" in v.notice.message.text() and "59.4" in v.previous.text()
         v.hud_toggle.click()
         assert not qt_video.HudPreference(v.hud_preference.path).enabled
         v.action.click()
@@ -505,6 +522,24 @@ def check(p,game_file,hotkey):
         assert not v.notice.isVisible()
         s._emit("done",reason="测试结束",error="")
         v.tick()
+        # A user action can be required even with the persistent indicator off.
+        v.action.click()
+        s=v.session
+        s._emit("waiting")
+        s._emit("resizing",name="Chrome",hwnd=776,mode="window")
+        v.tick()
+        assert "小窗" in v.status.text() and "小窗" in v.notice.title.text() and not v.wait_end
+        s._emit("resizing",name="Chrome",hwnd=776,mode="larger")
+        v.tick()
+        assert "窗口过小" in v.status.text() and "F10" in v.notice.message.text()
+        assert v.action.isEnabled()
+        # Same cancellation signal as the session's Ctrl + Alt + F10 handler.
+        with patch.object(win,"stop_requested",return_value=True):
+            assert s._stop()
+        s._emit("active",name="Chrome",engine="RIFE 4.6")
+        s._emit("done",reason="视频增强已停止",error="")
+        v.tick()
+        assert not v.session and not v.resize_mode and "已停止" in v.notice.title.text()
         v.hud_toggle.click()
         assert v.hud_toggle.isChecked()
         v.recipes["live"].click()
@@ -512,8 +547,12 @@ def check(p,game_file,hotkey):
         v.action.click()
         s=v.session
         s._emit("connecting",name="Chrome",hwnd=776)
+        s._emit("resizing",name="Chrome",hwnd=776,mode="fullscreen")
+        v.tick()
+        assert "等待全屏" in v.status.text() and "全屏" in v.notice.title.text() and not v.connected
         s._emit("active",name="Chrome",engine="LSFG 4")
         v.tick()
+        assert not v.resize_mode
         v.notice.until=0
         v.tick()
         assert "已连接" in v.notice.title.text() and "FPS" not in v.notice.title.text()

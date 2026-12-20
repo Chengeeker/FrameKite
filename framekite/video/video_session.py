@@ -34,18 +34,56 @@ def preflight(config):
         config.lossless_options().args()
 
 
-def prepare_window(config,browser):
+_REOPEN = object()
+
+
+def window_mode(config, browser):
+    """None means the chosen combination can run at the current size."""
+    width, height = browser.geometry[:2]
+    if config.vsr and width*height < 640*300:
+        return "larger"
+    if config.enlarge and (width >= browser.display[0] or height >= browser.display[1]):
+        return "window"
+    if config.generate and not config.rife and not config.enlarge and not browser.fullscreen:
+        return "fullscreen"
+    return None
+
+
+def check_selection(browser):
     if not browser.still_selected():
         raise RuntimeError("已切换窗口，请在播放窗口重新开始。")
-    width,height=browser.geometry[:2]
-    if config.vsr and width*height<640*300:
+
+
+def prepare_window(config, browser):
+    check_selection(browser)
+    mode = window_mode(config, browser)
+    if not mode:
+        return
+    if mode == "larger":
         raise RuntimeError("RTX 视频增强需要较大画面，请把播放窗口放大至 640 × 360 以上。")
-    if config.enlarge and (width>=browser.display[0] or height>=browser.display[1]):
+    if mode == "window":
         raise RuntimeError("当前已占满屏幕。请用较小的独立播放窗口放大，或关闭超分只补帧。")
-    if config.bands!="none" and not config.rife and not browser.fullscreen:
-        raise RuntimeError("文字保护只用于全屏视频。请先全屏播放，或选择「整幅补帧」。")
-    if config.generate and not config.rife and not config.enlarge and not browser.fullscreen:
-        raise RuntimeError("LSFG 单独补帧请先全屏播放。小窗可改用 RIFE，或开启小黄鸭超分。")
+    raise RuntimeError("LSFG 单独补帧请先全屏播放。小窗可改用 RIFE，或开启小黄鸭超分。")
+
+
+class Resize:
+    """A RIFE worker can rebuild its capture pool and swap chain in place."""
+    def __init__(self, browser, now):
+        self.size = browser.geometry[2:4]
+        self.since = now
+        self.base = None
+
+    def fresh(self, event, now):
+        # Counts are cumulative across sizes. Neither old reports nor the first
+        # report for a new surface establish that it has presented new frames.
+        size = (event.get("width"), event.get("height"))
+        if size != self.size:
+            self.base = None
+            return False
+        counts = (event.get("shown", 0), event.get("generated", 0))
+        if self.base is None or any(x < y for x,y in zip(counts, self.base)):
+            self.base = counts
+        return now-self.since >= .20 and all(x > y for x,y in zip(counts, self.base))
 
 
 def open_worker(config,browser):
@@ -94,18 +132,17 @@ class VideoSession:
             if not browser or self._stop():
                 return
             self._emit("connecting",name=browser.name,hwnd=browser.hwnd)
-            prepare_window(self.config,browser)
+            check_selection(browser)
             if self.config.follow_site:
                 from framekite.video.browser_address import selected_host
                 match=classify(selected_host(browser),self.rules)
                 if self._stop():
                     return
                 # Never let UIA's launch time turn a tab change into a retarget.
-                prepare_window(self.config,browser)
+                check_selection(browser)
                 self.config=replace(self.config,protection=match.protection)
                 self.site=match
-            with open_worker(self.config,browser) as worker:
-                reason=self._watch(browser,worker)
+            reason=self._run_window(browser)
         except (OSError,ValueError,RuntimeError,TimeoutError) as exc:
             error=str(exc)
         except Exception as exc:
@@ -116,6 +153,57 @@ class VideoSession:
                 win.user.UnregisterHotKey(None,41)
             self._emit("done",error=error,reason=reason)
 
+    def _resizing(self, browser, mode="resize"):
+        self._emit("resizing", name=browser.name, hwnd=browser.hwnd, mode=mode)
+
+    def _wait_size(self, source):
+        # No output or capture is running here. Poll only the pinned window.
+        if source.caption is None:
+            return None
+        candidate = mode = None
+        since = 0
+        while not self._stop():
+            if not source.still_selected():
+                return None
+            geometry = win.window_geometry(*source.target)
+            if geometry and geometry[0] >= 320 and geometry[1] >= 180:
+                current = replace(source, geometry=geometry, display=win.bounds(source.hwnd, None, True)[1])
+                wait = window_mode(self.config, current)
+                if current != candidate:
+                    candidate, since = current, time.monotonic()
+                elif not wait and time.monotonic() - since >= .24:
+                    # Verify process, class, path, caption and dimensions once more.
+                    verified = browser_target.foreground(only=source.key)
+                    if not source.same_page(verified):
+                        return None
+                    if verified == current:
+                        return verified
+            else:
+                candidate, wait = None, "larger"
+            if mode != (wait or "resize"):
+                mode = wait or "resize"
+                self._resizing(source, mode)
+            self.cancel.wait(.055)
+        return None
+
+    def _run_window(self, browser):
+        wait = window_mode(self.config, browser)
+        while not self._stop():
+            if wait:
+                browser = self._wait_size(browser)
+                if self._stop():
+                    break
+                if not browser:
+                    return "播放窗口或网页已切换，增强已停止"
+                prepare_window(self.config, browser)
+            with open_worker(self.config,browser) as worker:
+                result = self._watch(browser,worker)
+            if result is not _REOPEN:
+                return result
+            # Always finish closing the previous worker before opening another.
+            wait = True
+        return "视频增强已停止"
+
     def _watch(self,browser,worker):
         cfg=self.config
         name=GENERATION[cfg.generator].label if cfg.generate else SCALING[cfg.scaler].label
@@ -125,6 +213,9 @@ class VideoSession:
         hidden_since=None
         ready=False
         next_poll=0.
+        resize=None
+        last_report=None
+        current=browser.geometry
         progress=VideoProgress()
         guard=browser_target.FocusGuard(browser,worker.pid)
         while not self._stop():
@@ -139,9 +230,40 @@ class VideoSession:
                     return "输出窗口未释放焦点，增强已停止"
                 return "已离开播放窗口，增强已停止"
             now=time.monotonic()
+            # A resize may stop an RTX-only worker before its next status report.
+            # Check size before interpreting process closure as a playback failure.
+            try:
+                events=() if cfg.magpie else tuple(worker.drain())
+            except RuntimeError:
+                # LSFG reports its own output teardown as an error.
+                latest=win.window_geometry(*browser.target)
+                if not cfg.video_core and latest and latest[:4]!=browser.geometry[:4]:
+                    self._resizing(browser)
+                    return _REOPEN
+                raise
+            exited=worker.process.poll() is not None
+            if now>=next_poll or events or exited:
+                current=win.window_geometry(*browser.target)
+            if current and current[:4]!=browser.geometry[:4]:
+                if browser.caption is None:
+                    return "无法确认原网页，增强已停止"
+                browser=replace(browser,geometry=current,display=win.bounds(browser.hwnd,None,True)[1])
+                mode=window_mode(cfg,browser)
+                if resize is None or mode:
+                    self._resizing(browser,mode or "resize")
+                if not cfg.rife or mode or current[0]<320 or current[1]<180:
+                    return _REOPEN
+                resize=Resize(browser,now)
+                announced=hidden_since=None
+                ready=False
+                progress=VideoProgress()
+                deadline=now+24
+                next_poll=now
             if not cfg.magpie:
-                for event in worker.drain():
+                for event in events:
                     if event["type"]=="error":
+                        if resize is not None:
+                            return _REOPEN
                         self.last_problem=event.get("message","")
                         if cfg.vsr and event.get("vsrUnavailable"):
                             raise RuntimeError(NO_RTX)
@@ -159,23 +281,30 @@ class VideoSession:
                         announced=None
                         self._emit("paused")
                     if event["type"]=="rates":
-                        progress.update(event,now)
+                        last_report=now
                         if event.get("protection","none")!=cfg.bands:
                             raise RuntimeError("文字保护未按所选方式生效，请重新启动。")
+                        if resize is not None and not resize.fresh(event,now):
+                            ready=False
+                            continue
+                        progress.update(event,now)
                         if progress.confirming(cfg,now):
                             ready=True
                         self.events.put(event)
                         if cfg.vsr and not cfg.rife and event.get("vsrUnavailable") and not event.get("enhancing"):
                             raise RuntimeError(NO_RTX)
-                if worker.process.poll() is not None:
+                if exited:
                     if self._stop() or not browser.still_selected():
                         return "已离开播放窗口"
+                    latest=win.window_geometry(*browser.target)
+                    if resize is not None or (latest and latest[:4]!=browser.geometry[:4]):
+                        return _REOPEN
                     raise RuntimeError(f"{name} 提前结束。请确认视频在播放，且没有重复启动增强程序。")
             if now>=next_poll:
                 next_poll=now+.14
-                current=win.window_geometry(*browser.target)
-                if not current or current[:2]!=browser.geometry[:2]:
-                    return "播放窗口尺寸已变化，请重新开始"
+                if not current:
+                    self._resizing(browser)
+                    return _REOPEN
                 if cfg.magpie:
                     hwnd=worker.output()
                     ready=bool(hwnd)
@@ -184,12 +313,24 @@ class VideoSession:
                 # A live DirectML worker can deliberately cloak its output for a pause,
                 # a cadence change or a model rebuild. Only the initial wait is bounded
                 # by the connection timeout. A dead worker must still time out.
-                if started and cfg.video_core and progress.received is not None and now-progress.received>10:
+                if started and cfg.video_core and last_report is not None and now-last_report>10:
                     raise RuntimeError("视频引擎已停止回报，请重新启动增强。")
                 visible=bool(hwnd and ready and not regions.cloaked(hwnd))
                 if visible and cfg.video_core:
                     visible=progress.pending(cfg,now) is None and (
                         bool(announced) or progress.confirming(cfg,now))
+                if resize is not None:
+                    # Never accept the old top-left rectangle. RIFE normally follows
+                    # WGC in place. Reopen only if its geometry fails to converge.
+                    if not visible or not regions.aligned(browser.hwnd,hwnd):
+                        if now-resize.since>5 and (resize.base is None or
+                                (ready and progress.pending(cfg,now) is None)):
+                            return _REOPEN
+                        if now>deadline and not started:
+                            raise RuntimeError("切换尺寸后未收到新画面，请确认视频正在播放。")
+                        self.cancel.wait(.025)
+                        continue
+                    resize=None
                 if visible:
                     hidden_since=None
                     region=None

@@ -27,12 +27,18 @@ PROTECTION_HINTS={
     "both":"中部补帧，顶部 22% 和底部 20% 保留原帧率。",
     "bottom":"底部 20% 保留原帧率。",
 }
+RESIZE_HINTS={
+    "resize":Reading("正在适配画面", "请保持播放，尺寸稳定后自动恢复。", "正在适配画面"),
+    "fullscreen":Reading("等待全屏播放", "LSFG 单独补帧需要全屏。进入全屏后自动继续。", "等待全屏后自动补帧"),
+    "window":Reading("等待播放小窗", "请退出全屏并缩小播放窗口，随后自动放大。", "等待缩小播放窗口"),
+    "larger":Reading("播放窗口过小", "请放大播放窗口，尺寸合适后会自动继续。", "请放大窗口或全屏播放"),
+}
 RECIPES={
     "auto":("自动",AUTO_VIDEO,"连接时按「网站规则」选择日常或弹幕。未识别时用日常。"),
     "daily":("日常",DEFAULT_VIDEO,"从 2 倍开始，保留底部字幕。全屏或独立小窗都能用。"),
     "text":("弹幕",Video(generator="rife",protection="both"),"只给中间区域补帧，保留顶部弹幕和底部字幕的字形。"),
     "film":("电影",Video(generator="quality",protection="bottom"),"优先保留运动轮廓和底部字幕。声音偏早时可试试日常。"),
-    "live":("直播",Video(),"适合体育和 60 帧直播。请先全屏，弹幕有重影时可开启文字保护。"),
+    "live":("直播",Video(),"适合体育和 60 帧直播。进入全屏后自动补帧，弹幕有重影时可开启文字保护。"),
     "anime":("动画",Video(generate=False,scale=True,scaler="anime"),"用独立小窗播放，放大线稿并保留原帧率。想更顺滑可再开启补帧。"),
 }
 
@@ -165,6 +171,7 @@ class VideoPane:
         self.hud_preference=HudPreference(self.store.path.with_name("video-hud.json"))
         self.connected=""
         self.browser_name=""
+        self.resize_mode=""
         self.progress=VideoProgress()
         self.reading=None
         self.setup_left()
@@ -497,7 +504,8 @@ class VideoPane:
         body=box(page,margin=(22,10,22,12),gap=7)
         outer.addWidget(scroll,1)
         for title,content in (
-            ("全屏补帧","先让播放器全屏。在这里点开始，15 秒内切回浏览器。也可让面板停留在视频页，播放时按 Ctrl + Alt + F9。按 Ctrl + Alt + F10 或切出窗口即可停用。"),
+            ("开始增强","在这里点开始，15 秒内切回浏览器。也可让面板停留在视频页，播放时按 Ctrl + Alt + F9。按 Ctrl + Alt + F10 或切出窗口即可停用。"),
+            ("切换全屏","在同一播放页进出全屏或调整窗口后，RIFE 和 RTX 会自动适配，无需再按快捷键。单用 LSFG 补帧时会等你进入全屏。选择小窗放大时，请退出全屏并缩小窗口。等待时也可按 Ctrl + Alt + F10 停止。"),
             ("如何确认生效","保持 FrameKite 在视频页，可最小化。播放窗口左上角先显示连接进度，再显示实际状态。RIFE 的箭头左侧是引擎估算的输入帧率，右侧是输出帧率，网页动画也可能被计入。LSFG 和独立放大只标示连接状态。切回面板后看「上次输出」。"),
             ("在 B 站对比","建议全屏播放有平移或人物运动的片段，先按 Ctrl + Alt + F9 开启，再按 Ctrl + Alt + F10 恢复原画。弹幕方案的顶部 22% 和底部 20% 保留原始节奏，请看中间。外置 RTX 未生效不代表浏览器内部的增强关闭。"),
             ("按网站自动","只在连接时识别当前域名，未识别时用日常。点「网站规则」可给内置网站改选日常或弹幕，按站点或批量重置。你添加的域名单独保留。保存后下次连接生效。想保留当前倍数和超分，可单独把文字保护改成「按网站自动」。"),
@@ -507,7 +515,7 @@ class VideoPane:
             ("怎么选倍数","先试 2 倍。RIFE 会按屏幕刷新节奏对齐。例如 180 Hz 下，24 帧电影可能按 45 帧输出，60 帧直播可能按 180 帧调度。高负载时会调低运动分析分辨率，画面仍按原尺寸合成。面板显示估算输入和引擎输出，重复画面和网页动画也会影响数字。"),
             ("字幕与弹幕","保留下方 20% 的字幕区，也可以同时保护顶部 22%。RIFE 使用时间最接近的真实帧，LSFG 露出浏览器原画。保护区内运动会按原帧率显示，横移时可能看见分界。画面中间的弹幕仍可能变形。"),
             ("口型比声音慢","音频仍由浏览器播放。先关掉与补帧同时开的超分。如果口型还慢，可单独放大，或试全屏 LSFG 4 的 2 倍。影片中有弹幕时，记得保留顶部原画。"),
-            ("隐私与停止","面板不录制视频或音频。切出窗口或标题、尺寸变化会停止。同一窗口内内容变化不一定能识别，查看私人页面前请停用。受保护视频可能黑屏，请停止增强。")
+            ("隐私与停止","面板不录制视频或音频。切出播放窗口、网页标题变化或关闭窗口会停止。同一窗口内内容变化不一定能识别，查看私人页面前请停用。受保护视频可能黑屏，请停止增强。")
         ):
             body.addWidget(label(title,"status"))
             body.addWidget(label(content,"videoNote",True))
@@ -637,8 +645,8 @@ class VideoPane:
         else:
             cfg=self.config
             hint=("请先打开独立播放小窗。" if cfg.enlarge else
-                  "先播放视频，可用全屏或小窗。" if cfg.video_core else
-                  "先让网页视频全屏。")
+                  "播放时可随时进出全屏。" if cfg.video_core else
+                  "进入全屏后自动补帧。")
             self.set_status(reason or "尚未启动",hint+"点开始后 15 秒内切回，切出即停止。")
 
     def set_status(self,title,message,color=TEXT):
@@ -684,6 +692,7 @@ class VideoPane:
             self.persist()
         self.session_error=""
         self.browser_name=""
+        self.resize_mode=""
         self.last={}
         self.last_engine=""
         self.site=None
@@ -731,7 +740,7 @@ class VideoPane:
         while self.session and not self.session.events.empty():
             self.event(self.session.events.get_nowait())
         if self.session and not self.session.cancel.is_set():
-            if self.connected or self.last_engine or (self.target and self.progress.data):
+            if self.resize_mode or self.connected or self.last_engine or (self.target and self.progress.data):
                 self._refresh_status(time.monotonic())
         if self.session and self.wait_end:
             left=max(0,int(self.wait_end-time.monotonic()+.99))
@@ -754,7 +763,10 @@ class VideoPane:
     def _refresh_status(self, now, *, first=False):
         cfg = self.session.config
         hud = self.hud_toggle.isChecked()
-        if not self.connected:
+        if self.resize_mode:
+            # Keep the transition visible until the new output is confirmed.
+            reading = RESIZE_HINTS[self.resize_mode]
+        elif not self.connected:
             reading = self.progress.pending(cfg, now) if cfg.video_core else None
             if not reading and not self.last_engine:
                 return  # Reported frames still need a visible output window.
@@ -774,7 +786,7 @@ class VideoPane:
         if not first and reading == self.reading and (self.notice.source or not hud):
             return
         self.reading = reading
-        if not self.connected and not self.last_engine:
+        if not self.resize_mode and not self.connected and not self.last_engine:
             title = "正在连接 "+self.browser_name
             detail = reading.title+"。"+reading.detail
             self.set_status(title, detail)
@@ -819,11 +831,14 @@ class VideoPane:
             else:
                 self.notice.clear()
             self.session=None
+            self.resize_mode=""
             self.target=None
             self.connected=""
             self.panel._mode_buttons()
             self.idle(data["reason"])
         elif self.session and not self.session.cancel.is_set():
+            if self.resize_mode and kind in ("waiting", "connecting", "paused"):
+                return
             if kind=="waiting":
                 self.wait_label=None
                 self.wait_end=time.monotonic()+15
@@ -834,7 +849,24 @@ class VideoPane:
                 self.set_status("已锁定 "+data["name"],"正在等待视频输出，请保持播放。")
                 self.notice.display(self.target,"FrameKite · 正在连接 "+data["name"],
                                     "请保持视频播放，正在等待实际输出。\n"+STOP+" 取消",seconds=30)
+            elif kind=="resizing":
+                self.wait_end=0
+                self.target=data["hwnd"]
+                self.browser_name=data["name"]
+                self.connected=""
+                self.progress=VideoProgress()
+                self.last={}
+                mode=data.get("mode")
+                if mode not in RESIZE_HINTS:
+                    mode="resize"
+                changed=mode!=self.resize_mode
+                self.resize_mode=mode
+                # Keep an existing compact HUD compact. With the HUD disabled,
+                # still explain a change that requires an action from the viewer.
+                prompt=changed and mode!="resize" and (not self.last_engine or not self.hud_toggle.isChecked())
+                self._refresh_status(time.monotonic(), first=prompt)
             elif kind=="active":
+                self.resize_mode=""
                 self.action.setText("停止增强")
                 self.connected=data["engine"]
                 self.browser_name=data["name"]
