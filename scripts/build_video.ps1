@@ -5,7 +5,7 @@ using namespace Microsoft.CodeAnalysis.CSharp
 using namespace System.Collections.Generic
 using namespace System.IO
 [CmdletBinding()]
-param([Parameter(Mandatory)][switch]$VideoOnly,[switch]$IncludeSelfTest,[switch]$CadenceTrial,
+param([Parameter(Mandatory)][switch]$VideoOnly,[switch]$IncludeSelfTest,
       [string]$InteropPath='C:\Program Files\dotnet\packs\Microsoft.NETCore.App.Ref\8.0.30\analyzers\dotnet\cs')
 $ErrorActionPreference='Stop'
 if (!$VideoOnly -or [Environment]::Version.Major -ne 10) { throw 'Use PowerShell 7.6 -VideoOnly' }
@@ -39,7 +39,8 @@ global using System.Threading.Tasks;
 $trees.Add([CSharpSyntaxTree]::ParseText($globalUsings))
 $custom=Join-Path $projectRoot 'native\video'
 $units=@('BrowserEffects.cs')
-if ($CadenceTrial) { $units+=@('BrowserCadence.cs','VerifyCadence.cs') }
+# The offline pair-only test DLL never connects a browser or runs its timeline.
+if (!$IncludeSelfTest) { $units+=@('BrowserCadence.cs','VerifyCadence.cs') }
 if ($IncludeSelfTest) { $units+='VideoSelfTest.cs' }
 foreach ($name in $units) {
     $trees.Add([CSharpSyntaxTree]::ParseText([File]::ReadAllText((Join-Path $custom $name)),$null,$name))
@@ -153,7 +154,7 @@ try {
             Pad = new Vector3(bands==2 ? .22f : -1f, bands!=0 ? .80f : 2f, t),'
                 ++$patched
             }
-            if ($CadenceTrial) {
+            if (!$IncludeSelfTest) {
                 switch ($entry.Name) {
                     'FrameAnalyzer.cs' {
                         $code=Edit-VideoSource $code 'unsafe class FrameAnalyzer' 'unsafe partial class FrameAnalyzer'
@@ -247,13 +248,10 @@ try {
     if (![File]::Exists($file)) { [File]::WriteAllBytes($file,$out.ToArray()) }
     if ((Get-FileHash -LiteralPath $file).Hash -ne $hash) { throw 'Output conflict' }
     [Console]::WriteLine("Video.DirectML SHA256 $hash")
-    if ($CadenceTrial) {
+    if (!$IncludeSelfTest) {
         [void][Reflection.Assembly]::LoadFrom((Join-Path $portable 'InterpolatIt.Timing.dll'))
         [void][Reflection.Assembly]::LoadFrom($file)
         [InterpolatIt.Core.Pipeline.InterpolationSession]::VerifyBrowserCadence()
         [Console]::WriteLine('Verified browser cadence, text-only rejection and submitted frame counts.')
-        $trial=Join-Path $projectRoot '.local\pack\video-check'
-        [void][Directory]::CreateDirectory($trial)
-        [File]::Copy($file,(Join-Path $trial ([Path]::GetFileName($file))),$false)
     }
 } finally { $out.Dispose() }

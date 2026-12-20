@@ -122,6 +122,13 @@ class LiveResizeTests(unittest.TestCase):
         self.assertEqual(events, [("resizing", 0)])
         self.assertIs(result, video_session._REOPEN)
 
+    def test_resize_waits_for_visible_interpolations_even_when_render_count_rises(self):
+        resize = video_session.Resize(browser(), 1)
+        frame = dict(width=FULL.frame_w, height=FULL.frame_h, shown=80, generated=42, inserted=36)
+        self.assertFalse(resize.fresh(frame, 1.1))
+        self.assertFalse(resize.fresh(dict(frame, shown=83, generated=44), 1.5))
+        self.assertTrue(resize.fresh(dict(frame, shown=85, generated=45, inserted=37), 1.9))
+
     def test_old_capture_or_output_cannot_confirm_new_size(self):
         for lag in ({"capture": WINDOW}, {"output": WINDOW}):
             with self.subTest(lag=lag):

@@ -64,6 +64,147 @@ class VideoProgressTests(unittest.TestCase):
         self.progress.update(dict(self.frame, shown=170, generated=60), 2.5)
         self.assertFalse(self.progress.reading(AUTO_VIDEO, 2.5).warn)
 
+    def sample(self, i, *, period=360, now=None, **fields):
+        frame = dict(self.frame, elapsedMs=period*i, accepted=120+10*i,
+                     shown=180+20*i, inserted=20+10*i, generated=45+10*i)
+        frame.update(fields)
+        now = period*i/1000 if now is None else now
+        self.progress.update(frame, now)
+        return self.progress.reading(AUTO_VIDEO, now)
+
+    def test_same_window_uses_worker_time_even_for_batched_reports(self):
+        for i in range(5):
+            reading = self.sample(i, now=10)
+            self.assertIn("30.0 → 59.9 FPS", reading.compact)
+        reading = self.sample(5, now=10)
+        self.assertIn("27.8 → 55.6 FPS", reading.compact)
+        self.assertIn("1.8 秒", reading.detail)
+        self.assertIn("其中插值帧 27.8 FPS", reading.detail)
+        self.assertIn("27.8 → 55.6 FPS", video_rates(self.progress.data))
+        self.assertEqual(self.progress.data["source"], 29.97)
+        self.assertEqual(self.progress.data["fps"], 59.94)
+        self.assertFalse(reading.warn)
+
+    def test_visible_interpolation_count_is_not_generated_count_or_net_gain(self):
+        for i in range(6):
+            reading = self.sample(i, accepted=30+10*i, shown=50+15*i,
+                                  generated=15+12*i, inserted=5+6*i)
+        self.assertIn("27.8 → 41.7 FPS", reading.compact)
+        self.assertIn("其中插值帧 16.7 FPS", reading.detail)
+        self.assertNotIn("其中插值帧 33.3 FPS", reading.detail)
+
+    def test_low_or_negative_gain_survives_noisy_short_gauges_and_recovers(self):
+        for i in range(6):
+            reading = self.sample(i, shown=180+10*i, fps=30 if i % 2 else 60)
+        self.assertTrue(reading.warn and reading.measured)
+        self.assertIn("提升有限", reading.compact)
+        self.assertIn("27.8 → 27.8 FPS", reading.compact)
+        reading = self.sample(6, shown=234)
+        self.assertTrue(reading.warn and reading.measured)
+        self.assertIn("提交低于输入", reading.compact)
+        self.assertIn("27.8 → 24.4 FPS", reading.compact)
+        for i in range(7, 12):
+            reading = self.sample(i, shown=234+20*(i-6))
+        self.assertIn("27.8 → 55.6 FPS", reading.compact)
+        self.assertFalse(reading.warn)
+
+    def test_locked_cadence_exposes_losses_hidden_by_dropped_input(self):
+        for outputs, label in ((34, "低于预估"), (56, "提升有限"), (72, "采纳偏低")):
+            with self.subTest(outputs=outputs):
+                self.progress = VideoProgress()
+                for i in range(6):
+                    reading = self.sample(i, period=356, locked=True, source=30, arrived=1000+32*i,
+                                          accepted=100+21*i//5, shown=200+outputs*i//5,
+                                          inserted=20+(outputs-21)*i//5)
+                values = f"输入约 30.0 · 采纳 11.8 · 提交 {outputs/1.78:.1f} FPS"
+                self.assertTrue(reading.warn and reading.measured)
+                self.assertIn(label, reading.compact)
+                self.assertIn(values, reading.compact)
+                self.assertIn(values, reading.detail)
+                self.assertIn(values, video_rates(self.progress.data))
+                self.assertNotIn("11.8 →", reading.compact)
+        for i in range(6, 12):
+            reading = self.sample(i, period=356, locked=True, source=30,
+                                  accepted=121+11*(i-5), shown=272+22*(i-5),
+                                  inserted=71+11*(i-5))
+        self.assertFalse(reading.warn)
+        self.assertNotIn("输入约", reading.compact)
+
+    def test_no_estimate_from_unlocked_changing_or_browser_capture_rates(self):
+        for exception in (dict(locked=False), dict(source=24), dict(source=0), dict(source=None)):
+            with self.subTest(exception=exception):
+                self.progress = VideoProgress()
+                for i in range(6):
+                    row = dict(locked=True, source=30, arrived=20+54*i,
+                               accepted=10+4*i, shown=30+7*i, inserted=20+3*i)
+                    if i == 3:
+                        row.update(exception)
+                    reading = self.sample(i, **row)
+                self.assertIn("11.1 → 19.4 FPS", reading.compact)
+                self.assertNotIn("输入约", reading.compact)
+                self.assertNotIn("150.0", reading.compact)
+
+    def test_small_accepted_jitter_needs_no_third_number(self):
+        for i in range(6):
+            reading = self.sample(i, source=30, locked=True)
+        self.assertIn("27.8 → 55.6 FPS", reading.compact)
+        self.assertFalse(reading.warn)
+
+    def test_inserted_wins_over_inference_including_zero_and_stalls(self):
+        reading = self.sample(0, inserted=0)
+        self.assertFalse(reading.measured)
+        self.assertFalse(video_rates(self.progress.data))
+        self.assertFalse(self.progress.confirming(AUTO_VIDEO, 0))
+        self.assertTrue(self.sample(1, inserted=1).measured)
+        for i in range(2, 7):
+            reading = self.sample(i, now=.4, inserted=1)
+        self.assertIn("暂无补帧", reading.compact)
+        self.assertFalse(self.progress.confirming(AUTO_VIDEO, .4))
+        self.assertFalse(video_rates(self.progress.data))
+        self.assertTrue(self.sample(7, inserted=2).measured)
+
+    def test_worker_gap_and_inference_reset_are_not_fresh_submissions(self):
+        self.sample(0, now=0, inserted=8)
+        reading = self.sample(1, now=0, elapsedMs=2500, inserted=8, generated=1)
+        self.assertIn("暂无补帧", reading.compact)
+        self.assertFalse(self.progress.confirming(AUTO_VIDEO, 0))
+
+    def test_window_includes_both_duration_limits(self):
+        for count in (3, 4):
+            self.progress = VideoProgress()
+            for i in range(count+1):
+                reading = self.sample(i, period=500)
+            self.assertIn("20.0 → 40.0 FPS", reading.compact)
+            self.assertIn(f"{count/2:.1f} 秒", reading.detail)
+
+    def test_window_does_not_bridge_pause_restart_or_counter_reset(self):
+        for fields in (dict(state="Waiting"), dict(elapsedMs=0), dict(accepted=0),
+                       dict(shown=0), dict(inserted=0), dict(elapsedMs=None)):
+            with self.subTest(fields=fields):
+                self.progress = VideoProgress()
+                for i in range(6):
+                    self.sample(i)
+                reading = self.sample(6, **fields)
+                if "state" in fields:
+                    self.assertFalse(reading.measured)
+                self.assertIn("30.0 → 59.9 FPS", self.sample(7).compact)
+
+    def test_no_presented_progress_and_missing_worker_heartbeat(self):
+        for i in range(6):
+            reading = self.sample(i, shown=180, now=0)
+        self.assertFalse(reading.measured)
+        self.assertNotIn("FPS", reading.compact)
+        self.assertTrue(self.sample(6).measured)
+        self.assertFalse(self.progress.reading(AUTO_VIDEO, 5).measured)
+        self.assertIn("30.0 → 59.9 FPS", self.sample(7, now=5).compact)
+
+    def test_window_works_without_inserted_on_older_workers(self):
+        for i in range(5):
+            data = dict(self.frame, elapsedMs=400*i, accepted=10*i, shown=20*i, generated=10*i)
+            self.progress.update(data, .4*i)
+        self.assertIn("25.0 → 50.0 FPS", self.progress.reading(AUTO_VIDEO, 1.6).compact)
+        self.assertNotIn("_periodMs", data)
+
     def test_enhancement_alone_never_claims_frame_generation(self):
         cfg = replace(self.cfg, generate=False)
         self.progress.update(dict(enhanceOnly=True, enhancing=True, shown=13, enhanceMs=1.1), 0)

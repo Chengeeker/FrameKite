@@ -80,7 +80,7 @@ class Resize:
         if size != self.size:
             self.base = None
             return False
-        counts = (event.get("shown", 0), event.get("generated", 0))
+        counts = (event.get("shown", 0), event.get("inserted", event.get("generated", 0)))
         if self.base is None or any(x < y for x,y in zip(counts, self.base)):
             self.base = counts
         return now-self.since >= .20 and all(x > y for x,y in zip(counts, self.base))

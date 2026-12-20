@@ -94,7 +94,7 @@ RIFE 和 RTX 视频增强需要专门的 DirectML 视频组件。便携版已附
 1. 准备 [PowerShell 7.6](https://github.com/PowerShell/PowerShell/releases)、.NET 10 环境及构建所用的 .NET 8 引用包。当前脚本使用 `C:\Program Files\PowerShell\7\pwsh.exe` 和 `C:\Program Files\dotnet\packs\Microsoft.NETCore.App.Ref\8.0.30\analyzers\dotnet\cs` 中的互操作生成器。不同版本可能产生不同哈希。
 2. 从 [Interpolate-it v1.1.1](https://github.com/Erik84/Interpolate-it/releases/tag/v1.1.1) 获取该版本源码 ZIP 和安装包。源码 ZIP 保持原样，保存为 `.local\video-rife-111\source-1.1.1.zip`。
 3. 用支持该包格式的 [InnoUnp](https://github.com/jrathlev/InnoUnpacker-Windows-GUI) 将已核验安装包的应用内容解包到 `.local\video-rife-111\portable\{app}`。`{app}` 是包含大括号的实际目录名。该目录下应直接包含 `InterpolatIt.Timing.dll`、`models` 和 `licenses`。保持原目录树，不要把安装包、源 ZIP 或工具放进 `{app}`。
-4. 构建入口为 `pwsh -NoProfile -File .\scripts\build_video.ps1 -VideoOnly`。脚本从固定版本的源码和本地程序集生成 `.local\video-rife-111\directml\Video.DirectML.79300CC4A7BF.dll` 并保留上游 MIT 许可。`-IncludeSelfTest` 只用于开发自测。主程序同时检查视频库哈希和 `{app}` 文件树，版本不匹配时不会加载。
+4. 构建入口为 `pwsh -NoProfile -File .\scripts\build_video.ps1 -VideoOnly`。脚本从固定版本的源码和本地程序集生成 `.local\video-rife-111\directml\Video.DirectML.01A2A0DB57E9.dll` 并保留上游 MIT 许可。`-IncludeSelfTest` 只用于开发自测。主程序同时检查视频库哈希和 `{app}` 文件树，版本不匹配时不会加载。
 5. 用单独的 Chrome 或 Edge 窗口播放普通视频。在「视频增强」选自动或固定方案并点击「开始增强」，随后在 15 秒内切回播放窗口。不要用受保护、含隐私或无法授权捕获的内容测试。
 
 ### FFmpeg
@@ -113,7 +113,7 @@ RIFE 和 RTX 视频增强需要专门的 DirectML 视频组件。便携版已附
 | Interpolate-it v1.1.1 源码 ZIP | `b592229481b421ee006deb80ddfeaa69d6dd8657598cc2f102da0819e7e646c6` |
 | Interpolate-it v1.1.1 安装包 | `182c99fafb433a28350a65a43c01ad168e43348a6fbcf9214aa33bd332704755` |
 | InnoUnp 2.72 工具 ZIP | `d987918fa192bd05c775492be3f49b73cba526d74102c6bf7d81839c6ca445fa` |
-| 上述视频组件的生产构建 | `79300cc4a7bfb4b7f07791eb4dbad26b494b217222a358c36592d061a5e542d6` |
+| 上述视频组件的生产构建 | `01a2a0db57e9028c543431acc35e62a04bd7350def5328f40293c675ccc4b8a3` |
 | FFmpeg 9.1 Essentials 7z | `835b9a733445ba7a56a37a26cf7bde84e2f3ce7da2a8ec984276bb2abb1b922c` |
 
 ## 构建便携版

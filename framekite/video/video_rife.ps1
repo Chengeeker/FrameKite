@@ -40,7 +40,7 @@ try {
         'Microsoft.Windows.AI.MachineLearning.Projection')) {
         [void][Reflection.Assembly]::LoadFrom((Join-Path $dir ($component+'.dll')))
     }
-    $sha='79300CC4A7BFB4B7F07791EB4DBAD26B494B217222A358C36592D061A5E542D6'
+    $sha='01A2A0DB57E9028C543431ACC35E62A04BD7350DEF5328F40293C675CCC4B8A3'
     if ($CheckPairs) {
         if ($WindowId -or $OwnerId) { throw 'No live window allowed in diagnostics.' }
         $sha='3730CCBA2BDD0C3B7C3B554FC26BF2056E074876CA116F566E162C08E361E7D7'
@@ -125,12 +125,17 @@ try {
     if ($inputStop.IsCompleted) { exit 0 }
     $session = [InterpolatIt.Core.Pipeline.InterpolationSession]::Start($options)
     $stats = $session.Stats
+    $uptime = [Diagnostics.Stopwatch]::StartNew()
     $timer = [Diagnostics.Stopwatch]::StartNew()
     while ($session.IsRunning -and !$inputStop.IsCompleted -and [InterpolatIt.Core.Native.User32]::GetForegroundWindow() -eq $hwnd) {
         if ($timer.ElapsedMilliseconds -ge 360) {
             $timer.Restart()
             Write-VideoStatus @{
                 type='rates'; state=$stats.State.ToString(); width=$stats.Width; height=$stats.Height
+                elapsedMs=$uptime.ElapsedMilliseconds; inserted=$stats.Inserted
+                minor=$stats.MinorDropped; offGrid=$stats.OffGridDropped; stale=$stats.StaleDropped
+                textOnly=$stats.TextOnly; subtle=$stats.Subtle; reanchors=$stats.Reanchors
+                lockFailures=$stats.LockFailures; repairs=$stats.OverlayRepairs
                 source=[Math]::Round($stats.SourceFps,2); fps=[Math]::Round($stats.ActualFps,2)
                 target=[Math]::Round($stats.TargetFps,2); generated=$stats.Generated.Total
                 shown=$stats.Presented.Total; accepted=$stats.Accepted.Total; arrived=$stats.Arrived.Total
