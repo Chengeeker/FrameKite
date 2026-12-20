@@ -133,7 +133,7 @@ try {
                 type='rates'; state=$stats.State.ToString(); width=$stats.Width; height=$stats.Height
                 source=[Math]::Round($stats.SourceFps,2); fps=[Math]::Round($stats.ActualFps,2)
                 target=[Math]::Round($stats.TargetFps,2); generated=$stats.Generated.Total
-                shown=$stats.Presented.Total; accepted=$stats.Accepted.Total
+                shown=$stats.Presented.Total; accepted=$stats.Accepted.Total; arrived=$stats.Arrived.Total
                 delay=[Math]::Round($stats.DelayMs,2); inference=[Math]::Round($stats.InferenceMs,2)
                 model=$stats.Model; locked=$stats.CadenceLocked; missed=$stats.Misses; late=$stats.LatePresents
                 enhanceOnly=[bool]$EnhanceOnly; enhanceMs=[Math]::Round($stats.EnhanceMs,2); protection=$Protection

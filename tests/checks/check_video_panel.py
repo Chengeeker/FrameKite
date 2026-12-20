@@ -8,6 +8,7 @@ from unittest.mock import patch
 os.environ["QT_QPA_PLATFORM"]="offscreen"
 
 from framekite import LOCAL
+from framekite.video.video_sites import BUILTINS, Match, classify
 from framekite.ui import panel
 from tests.checks.check_panel import pump
 from framekite.ui import qt_video
@@ -95,7 +96,6 @@ def check_sizes(p):
 def check_sites(v):
     from framekite.ui.qt_video_sites import SiteDialog
     from framekite.video.video_profiles import SiteStore
-    from framekite.video.video_sites import BUILTINS, Match, classify
     assert v.config.follow_site and v.recipes["auto"].isChecked()
     assert not v.sites.path.exists()
     def open_dialog(test):
@@ -438,9 +438,97 @@ def check(p,game_file,hotkey):
         assert v.notice.isVisible()
         assert v.notice.windowFlags() & Qt.WindowDoesNotAcceptFocus
         assert v.notice.windowFlags() & Qt.WindowTransparentForInput
+        target=replace(selected,hwnd=776)
+        with patch.object(qt_video.browser_target, "foreground", side_effect=[None, target]):
+            v.hotkey()
+            assert v.session is None and "Edge" in v.notice.message.text()
+        with patch.object(qt_video.browser_target, "foreground", return_value=target), \
+                patch.object(p, "missing_component", return_value="video"):
+            v.hotkey()
+            assert v.session is None and "组件与路径" in v.notice.message.text()
         fg.return_value=333
         v.tick()
         assert not v.notice.isVisible()
+    # Keep the panel hidden during playback. A separate non-activating window
+    # remains visible. A first reading is only credible after a real active event.
+    with patch.object(win.user,"GetForegroundWindow",return_value=776), \
+            patch.object(win,"bounds",return_value=((0,0),(2560,1440))), \
+            patch.object(qt_video.VideoSession,"start"):
+        v.recipes["auto"].click()
+        assert v.hud_toggle.isChecked()
+        v.action.click()
+        s=v.session
+        s._emit("connecting",name="Chrome",hwnd=776)
+        s.site=Match("both","哔哩哔哩")
+        s._emit("rates",source=30,fps=60,shown=42,generated=21,model="rife-v4.6")
+        v.tick()
+        assert not v.last and v.notice.isVisible() and "正在连接" in v.notice.title.text()
+        assert v.notice.parentWidget() is None
+        s._emit("active",name="Chrome",engine="RIFE 4.6")
+        v.tick()
+        assert "60.0" in v.notice.message.text()
+        assert "顶部 22% 和底部 20%" in v.notice.message.text()
+        s._emit("rates",source=30,fps=60,shown=50,generated=25,model="rife-v4.6")
+        v.tick()
+        assert v.last["generated"]==25
+        intro=v.notice.until
+        s._emit("rates",source=30,fps=58.5,shown=60,generated=30,model="rife-v4.6")
+        v.tick()
+        assert "58.5" in v.notice.message.text() and v.notice.until==intro
+        v.notice.until=0
+        v.tick()
+        assert v.notice.small and v.notice.isVisible() and "58.5" in v.notice.title.text()
+        s._emit("rates",source=30,fps=60,shown=42,generated=21,state="Bypass")
+        v.tick()
+        assert "未补帧" in v.notice.title.text() and "FPS" not in v.notice.title.text()
+        s._emit("paused")
+        s._emit("rates",state="Starting",source=30,fps=0,shown=60,generated=30)
+        v.tick()
+        assert v.notice.small and "准备模型" in v.notice.title.text()
+        s._emit("rates",state="Interpolating",source=60,fps=159.1,shown=121,generated=67)
+        s._emit("active",name="Chrome",engine="RIFE 4.6")
+        v.tick()
+        assert v.notice.small and "159.1" in v.notice.title.text()
+        s._emit("done",reason="播放窗口尺寸已变化，请重新开始",error="")
+        v.tick()
+        assert "尺寸已变化" in v.notice.message.text() and "159.1" in v.previous.text()
+        v.hud_toggle.click()
+        assert not qt_video.HudPreference(v.hud_preference.path).enabled
+        v.action.click()
+        s=v.session
+        s._emit("connecting",name="Chrome",hwnd=776)
+        s._emit("active",name="Chrome",engine="RIFE 4.6")
+        v.tick()
+        assert v.notice.isVisible()
+        v.notice.until=0
+        v.tick()
+        assert not v.notice.isVisible()
+        s._emit("done",reason="测试结束",error="")
+        v.tick()
+        v.hud_toggle.click()
+        assert v.hud_toggle.isChecked()
+        v.recipes["live"].click()
+        assert "连接状态" in v.hud_note.text()
+        v.action.click()
+        s=v.session
+        s._emit("connecting",name="Chrome",hwnd=776)
+        s._emit("active",name="Chrome",engine="LSFG 4")
+        v.tick()
+        v.notice.until=0
+        v.tick()
+        assert "已连接" in v.notice.title.text() and "FPS" not in v.notice.title.text()
+        s._emit("paused")
+        v.tick()
+        assert "暂停" in v.notice.title.text()
+        s._emit("active",name="Chrome",engine="LSFG 4")
+        v.tick()
+        assert "LSFG 4" in v.notice.title.text()
+        s._emit("done",reason="测试结束",error="")
+        v.tick()
+        assert "上次连接" in v.previous.text() and "FPS" not in v.previous.text()
+        v.recipes["auto"].click()
+        v.persist()
+    v.notice.clear()
     return v.config
 
 

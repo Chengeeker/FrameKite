@@ -13,6 +13,7 @@ from framekite.video import video_rife
 from framekite import windows_api as win
 from framekite.video.video_profiles import MAGPIE, GENERATION, SCALING
 from framekite.video.video_sites import classify
+from framekite.video.video_status import VideoProgress
 
 NO_RTX="外置 RTX 增强未生效。浏览器可能已调用驱动，请检查 NVIDIA App 视频设置，或改用小窗超分。"
 
@@ -120,9 +121,11 @@ class VideoSession:
         name=GENERATION[cfg.generator].label if cfg.generate else SCALING[cfg.scaler].label
         deadline=time.monotonic()+(24 if cfg.video_core else 16)
         announced=None
+        started=False
+        hidden_since=None
         ready=False
         next_poll=0.
-        last_rates=None
+        progress=VideoProgress()
         guard=browser_target.FocusGuard(browser,worker.pid)
         while not self._stop():
             focus=guard.state()
@@ -152,14 +155,14 @@ class VideoSession:
                             raise RuntimeError(f"{name} 已停止。请确认浏览器仍在全屏播放。")
                         return "播放窗口已关闭或切换"
                     if event["type"]=="paused":
+                        ready=False
+                        announced=None
                         self._emit("paused")
                     if event["type"]=="rates":
-                        last_rates=event
+                        progress.update(event,now)
                         if event.get("protection","none")!=cfg.bands:
                             raise RuntimeError("文字保护未按所选方式生效，请重新启动。")
-                        if (event.get("shown",0)>0 and (not cfg.vsr or event.get("enhancing")
-                                or (cfg.rife and event.get("vsrUnavailable")))
-                                and (event.get("generated",0)>0 if cfg.generate else event.get("enhanceOnly"))):
+                        if progress.confirming(cfg,now):
                             ready=True
                         self.events.put(event)
                         if cfg.vsr and not cfg.rife and event.get("vsrUnavailable") and not event.get("enhancing"):
@@ -178,19 +181,43 @@ class VideoSession:
                     ready=bool(hwnd)
                 else:
                     hwnd=regions.find_output(worker.pid,cfg.video_core) if ready else None
-                if hwnd and ready:
+                # A live DirectML worker can deliberately cloak its output for a pause,
+                # a cadence change or a model rebuild. Only the initial wait is bounded
+                # by the connection timeout. A dead worker must still time out.
+                if started and cfg.video_core and progress.received is not None and now-progress.received>10:
+                    raise RuntimeError("视频引擎已停止回报，请重新启动增强。")
+                visible=bool(hwnd and ready and not regions.cloaked(hwnd))
+                if visible and cfg.video_core:
+                    visible=progress.pending(cfg,now) is None and (
+                        bool(announced) or progress.confirming(cfg,now))
+                if visible:
+                    hidden_since=None
                     region=None
                     if cfg.bands!="none" and not cfg.rife:
                         region=regions.apply(browser,hwnd,worker.pid,False,cfg.bands)
                     if hwnd!=announced:
                         self._emit("active",name=browser.name,source=browser.target,output=hwnd,
                                    worker=worker.pid,engine=name,region=region,protection=cfg.bands,
-                                   model=(last_rates or {}).get("model",""),
-                                   vsr_failed=bool(cfg.vsr and not (last_rates or {}).get("enhancing")))
+                                   model=progress.data.get("model",""),
+                                   vsr_failed=bool(cfg.vsr and not progress.data.get("enhancing")))
                         announced=hwnd
+                        started=True
                     deadline=now+5
+                elif started and cfg.video_core:
+                    if hidden_since is None:
+                        hidden_since=now
+                    if announced and now-hidden_since>=.65:
+                        self._emit("paused")
+                        announced=None
+                        # Never resume on an old total, even if DWM uncovers the HWND.
+                        progress.presented=progress.generated=None
+                elif announced and now>deadline-4:
+                    self._emit("paused")
+                    announced=None
                 elif now>deadline:
-                    if cfg.rife and last_rates and not ready:
+                    if cfg.rife and progress.data.get("state")=="Bypass":
+                        raise RuntimeError("输入已接近显示器刷新率，当前未补帧。可尝试减少网页动画后重新启动。")
+                    if cfg.rife and progress.data and not ready:
                         raise RuntimeError("未检测到有效的生成帧。请播放有运动的普通视频，或换用 LSFG 4。")
                     raise RuntimeError(f"没有收到 {name} 的输出。请检查视频窗口后重试。")
             self.cancel.wait(.025)

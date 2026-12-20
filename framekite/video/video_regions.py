@@ -21,6 +21,13 @@ def is_output(hwnd, pid, rife):
     return cls.value=="LosslessScaling" if not rife else cls.value.startswith("InterpolatItOverlay")
 
 
+def cloaked(hwnd):
+    # A DWM-cloaked swap chain can still have WS_VISIBLE and a valid client size.
+    hidden=w.DWORD()
+    return (win.dwm.DwmGetWindowAttribute(hwnd,14,c.byref(hidden),c.sizeof(hidden))==0
+            and bool(hidden.value))
+
+
 def find_output(pid, rife):
     matches=[]
     @c.WINFUNCTYPE(w.BOOL,w.HWND,w.LPARAM)

@@ -73,7 +73,6 @@ QPushButton#choice:checked { background:#214438; }
 QLabel#videoRate { color:#eff4f3; font:700 24px "Microsoft YaHei UI"; }
 QLabel#videoNote { font-size:13px; color:#b1bfbe; }
 QLabel#videoTitle { font-weight:700; font-size:21px; }
-QFrame#videoNotice { background:#132222; border:1px solid #40715f; }
 QLabel#caption { color:#72ebbf; font-size:13px; font-weight:600; }
 QLabel#warning { color:#ffdc9a; font-size:12px; }
 QPushButton#segment { font: 600 16px "Microsoft YaHei UI"; padding: 0px 4px; min-height: 52px; }

@@ -8,10 +8,13 @@ from PySide6.QtGui import QColor,QLinearGradient,QPainter,QPainterPath,QPen,QPix
 from PySide6.QtWidgets import (QApplication,QWidget,QSizePolicy,QScrollArea,QFrame,QDialog,
                                QMenu,QAbstractButton)
 from framekite.ui.panel import box,button,label,dark_bar,paint_label
-from framekite.ui.qt_style import (Switch,Slider,SUB,TEXT,ACCENT,WARM,ERROR,VIDEO_SKY,VIDEO_HORIZON,
+from framekite.ui.qt_style import (Switch,Slider,SUB,TEXT,ACCENT,WARM,VIDEO_SKY,VIDEO_HORIZON,
                       VIDEO_INK,VIDEO_MID,VIDEO_RIDGE,VIDEO_SUN)
-from framekite.video.video_profiles import Video,VideoStore,SiteStore,GENERATION,SCALING,DEFAULT_VIDEO,AUTO_VIDEO,MAGPIE,TARGETS
+from framekite.video.video_profiles import (Video, VideoStore, SiteStore, HudPreference,
+                                            GENERATION, SCALING, DEFAULT_VIDEO, AUTO_VIDEO, MAGPIE, TARGETS)
 from framekite.video.video_session import VideoSession
+from framekite.video.video_status import Reading, VideoProgress, video_rates
+from framekite.ui.qt_video_notice import VideoNotice
 from framekite.video import browser_target
 from framekite import windows_api as win
 
@@ -20,6 +23,10 @@ STOP="Ctrl + Alt + F10"
 START="Ctrl + Alt + F9"
 BROWSERS={"any":"自动识别浏览器",**{k:v[0] for k,v in browser_target.INSTALLS.items()}}
 BANDS={"auto":"按网站自动","none":"整幅补帧","bottom":"保留下方字幕","both":"保留字幕与顶部弹幕"}
+PROTECTION_HINTS={
+    "both":"中部补帧，顶部 22% 和底部 20% 保留原帧率。",
+    "bottom":"底部 20% 保留原帧率。",
+}
 RECIPES={
     "auto":("自动",AUTO_VIDEO,"连接时按「网站规则」选择日常或弹幕。未识别时用日常。"),
     "daily":("日常",DEFAULT_VIDEO,"从 2 倍开始，保留底部字幕。全屏或独立小窗都能用。"),
@@ -108,57 +115,6 @@ class Cinema(QAbstractButton):
                         p.drawLine(x,y,x+w,y)
 
 
-class VideoNotice(QFrame):
-    """Brief feedback on the selected screen without taking focus or intercepting keys."""
-    def __init__(self,parent):
-        super().__init__(parent,Qt.Tool|Qt.FramelessWindowHint|Qt.WindowStaysOnTopHint|
-                         Qt.WindowTransparentForInput|Qt.WindowDoesNotAcceptFocus)
-        self.setAttribute(Qt.WA_ShowWithoutActivating)
-        self.setAttribute(Qt.WA_TransparentForMouseEvents)
-        self.setObjectName("videoNotice")
-        body=box(self,margin=(16,10,16,11),gap=4)
-        self.title=label("","status")
-        self.message=label("","videoNote",True)
-        body.addWidget(self.title)
-        body.addWidget(self.message)
-        self.timeout=QTimer(self,singleShot=True)
-        self.timeout.timeout.connect(self.hide)
-        self.source=None
-
-    def display(self,hwnd,title,detail,warn=False):
-        if not hwnd or win.user.GetForegroundWindow()!=hwnd:
-            return
-        try:
-            origin,_=win.bounds(hwnd,None,True)
-        except RuntimeError:
-            return
-        screen=next((s for s in QApplication.screens()
-                     if s.geometry().topLeft().toTuple()==origin),self.parentWidget().screen())
-        geo=screen.availableGeometry()
-        paint_label(self.title,title,WARM if warn else ACCENT)
-        self.message.setText(detail)
-        self.setFixedWidth(min(380,geo.width()-24))
-        self.setFixedHeight(max(68,self.layout().totalHeightForWidth(self.width())))
-        self.move(geo.center().x()-self.width()//2,geo.top()+28)
-        self.source=hwnd
-        self.show()
-        self.timeout.start(4400 if warn else 1900)
-
-    def check(self):
-        if self.isVisible() and win.user.GetForegroundWindow()!=self.source:
-            self.hide()
-
-
-def video_rates(data):
-    if data.get("enhanceOnly") and data.get("enhancing") and data.get("shown"):
-        return f'RTX 已生效  ·  每帧处理约 {data.get("enhanceMs",0):.1f} 毫秒'
-    model={"rife-v4.6":"RIFE 4.6","rife-v4.25":"RIFE 4.25"}.get(data.get("model"),"RIFE")
-    if not (data.get("generated") and data.get("shown") and data.get("source") and data.get("fps")):
-        return ""
-    extra="  ·  RTX 已生效" if data.get("enhancing") else "  ·  外置 RTX 未生效" if data.get("vsrUnavailable") else ""
-    return f'{model}  ·  {data["source"]:.1f} → {data["fps"]:.1f} FPS'+extra
-
-
 def menu_button(names, action):
     result=button("",kind="compact")
     menu=QMenu(result)
@@ -199,12 +155,18 @@ class VideoPane:
         self.session=None
         self.registered=False
         self.last={}
+        self.last_engine=""
         self.target=None
         self.wait_end=0
         self.wait_label=None
         self.archive_error=""
         self.session_error=""
         self.notice=VideoNotice(panel)
+        self.hud_preference=HudPreference(self.store.path.with_name("video-hud.json"))
+        self.connected=""
+        self.browser_name=""
+        self.progress=VideoProgress()
+        self.reading=None
         self.setup_left()
         self.setup_right()
         self.save_timer=QTimer(panel,singleShot=True,interval=250)
@@ -230,7 +192,7 @@ class VideoPane:
         self.previous.hide()
         body.addWidget(self.previous)
         body.addStretch(1)
-        self.status=label("","status")
+        self.status=label("","status",True)
         self.detail=label("","videoNote",True)
         self.detail.setMinimumHeight(41)
         self.detail.setAlignment(Qt.AlignLeft|Qt.AlignTop)
@@ -309,6 +271,14 @@ class VideoPane:
         layout.addWidget(self.guard_panel)
         self.guard_note=label("","hint",True)
         layout.addWidget(self.guard_note)
+        hud_row=box(horizontal=True,gap=10)
+        self.hud_toggle=Switch("播放状态浮窗")
+        self.hud_toggle.setChecked(self.hud_preference.enabled)
+        self.hud_toggle.clicked.connect(self._show_indicator)
+        hud_row.addWidget(self.hud_toggle)
+        self.hud_note=label("","hint",True)
+        hud_row.addWidget(self.hud_note,1)
+        layout.addLayout(hud_row)
         self.example=QWidget()
         example_layout=box(self.example,margin=(0,7,0,1),gap=5)
         self.example_label=label("","hint",True)
@@ -349,7 +319,7 @@ class VideoPane:
             self.registered=bool(win.user.RegisterHotKey(int(self.panel.winId()),HOTKEY,0x4003,0x78))
         if not visible:
             self.unregister()
-            self.notice.hide()
+            self.notice.clear()
         if persist:
             self.save_timer.start()
         if visible:
@@ -399,6 +369,7 @@ class VideoPane:
             self.config=config.validate()
             self.save_timer.start()
             self.last={}
+            self.last_engine=""
             self.site=None
             self.session_error=""
         self.render()
@@ -527,6 +498,8 @@ class VideoPane:
         outer.addWidget(scroll,1)
         for title,content in (
             ("全屏补帧","先让播放器全屏。在这里点开始，15 秒内切回浏览器。也可让面板停留在视频页，播放时按 Ctrl + Alt + F9。按 Ctrl + Alt + F10 或切出窗口即可停用。"),
+            ("如何确认生效","保持 FrameKite 在视频页，可最小化。播放窗口左上角先显示连接进度，再显示实际状态。RIFE 的箭头左侧是引擎估算的输入帧率，右侧是输出帧率，网页动画也可能被计入。LSFG 和独立放大只标示连接状态。切回面板后看「上次输出」。"),
+            ("在 B 站对比","建议全屏播放有平移或人物运动的片段，先按 Ctrl + Alt + F9 开启，再按 Ctrl + Alt + F10 恢复原画。弹幕方案的顶部 22% 和底部 20% 保留原始节奏，请看中间。外置 RTX 未生效不代表浏览器内部的增强关闭。"),
             ("按网站自动","只在连接时识别当前域名，未识别时用日常。点「网站规则」可给内置网站改选日常或弹幕，按站点或批量重置。你添加的域名单独保留。保存后下次连接生效。想保留当前倍数和超分，可单独把文字保护改成「按网站自动」。"),
             ("小窗超分","先把视频放进独立播放窗口。LS1、Anime4K M、NIS 和 Magpie 会把整个窗口放大至屏幕，也会放大网页工具栏。全屏播放想改善压缩画质，可试 RTX 视频增强。"),
             ("搭配方案","LSFG 4 可配 LS1、Anime4K M、NIS。以上选项需要本机的小黄鸭，请先从托盘退出它。CuNNy 和 FSRCNNX 仅用于单独超分，使用项目里的 Magpie。"),
@@ -599,6 +572,11 @@ class VideoPane:
         self.sr_note.setText(scaler.use+" · "+scaler.note if c.scale else
                              "保持浏览器当前画质。点方案名可比较放大效果和适用内容。")
         self.rate_note.setText(c.rate_hint(round(self.panel.screen().refreshRate())))
+        hud="估算输入 → 输出 FPS" if c.rife else "连接状态"
+        if c.vsr:
+            hud=hud+" 和 RTX 状态" if c.rife else "外置 RTX 状态"
+        self.hud_note.setText("左上角显示"+hud+"。关闭后仅提示启动、停止或出错。")
+        self.hud_toggle.setAccessibleDescription(self.hud_note.text())
         self.sharp_panel.setVisible(c.scale and c.scaler in ("ls1","nis"))
         self.sharp.blockSignals(True)
         self.sharp.setValue(c.sharpness)
@@ -627,7 +605,7 @@ class VideoPane:
                                  ([BANDS[c.protection]] if c.bands!="none" else [])) or
                                  ("仅超分 · 保持窗口大小" if c.vsr else "仅超分 · 放大小窗" if c.scale else
                                   "仅补帧 · 保持原始画质" if c.generate else "尚未开启增强"))
-        warning=self.archive_error or self.store.warning or self.sites.warning
+        warning=self.archive_error or self.store.warning or self.sites.warning or self.hud_preference.warning
         paint_label(self.saved,warning or "与原神分开保存  ·  仅处理播放窗口",WARM if warning else SUB)
         self.render_example()
         self.idle()
@@ -642,9 +620,9 @@ class VideoPane:
         self.preview.state(False,self.config.active)
         last=video_rates(self.last)
         site=self.site.summary if self.site else ""
-        self.previous.setVisible(bool(last or site))
-        self.previous.setText(("上次  ·  "+site+("\n"+last if last else "")) if site else
-                              "上次输出  ·  "+last if last else "")
+        self.previous.setVisible(bool(last or self.last_engine))
+        self.previous.setText(("上次输出" if last else "上次连接")+("  ·  "+site if site else "")+
+                              "\n"+(self._panel_text(last) or self.last_engine))
         self.keys.setText((START+"  快捷启动") if self.registered else "快捷键被占用，请用按钮启动")
         self.form.setEnabled(True)
         self.browser.setEnabled(True)
@@ -653,7 +631,7 @@ class VideoPane:
             self.action.setText({"video":"准备视频增强", "scale":"准备独立缩放", "ls":"选择小黄鸭程序"}[missing])
             self.set_status("首次设置", "准备当前效果需要的组件。无需启动游戏。")
         elif self.session_error:
-            self.set_status("未完成增强",self.session_error,WARM)
+            self.set_status("增强已中断" if self.last_engine else "未完成增强",self.session_error,WARM)
         elif not self.config.active:
             self.set_status("增强已关闭","开启补帧或超分，再连接播放窗口。")
         else:
@@ -661,7 +639,7 @@ class VideoPane:
             hint=("请先打开独立播放小窗。" if cfg.enlarge else
                   "先播放视频，可用全屏或小窗。" if cfg.video_core else
                   "先让网页视频全屏。")
-            self.set_status(reason or "等待播放",hint+"点开始后，15 秒内切回浏览器。")
+            self.set_status(reason or "尚未启动",hint+"点开始后 15 秒内切回，切出即停止。")
 
     def set_status(self,title,message,color=TEXT):
         paint_label(self.status,title,color)
@@ -676,6 +654,10 @@ class VideoPane:
             return
         browser=browser_target.foreground(only=self.config.browser)
         if not browser:
+            other=browser_target.foreground()
+            if other:
+                self.notice.display(other.hwnd,"未开启视频增强",
+                                    "当前选择的是"+BROWSERS[self.config.browser]+"，请在面板切换浏览器。",True)
             self.set_status("未找到播放窗口","请在选择的浏览器中按快捷键。",WARM)
             return
         if not self.config.active:
@@ -694,14 +676,24 @@ class VideoPane:
             if requested is None:
                 self.panel.show_components(missing)
             else:
-                self.set_status("请先准备组件", "回到面板，点击左下角的「组件与路径」。", WARM)
+                hint="回到面板，点击左下角的「组件与路径」。"
+                self.set_status("请先准备组件",hint,WARM)
+                self.notice.display(requested.hwnd,"视频增强未启动",hint,True)
             return
         if self.save_timer.isActive():
             self.persist()
         self.session_error=""
+        self.browser_name=""
         self.last={}
+        self.last_engine=""
         self.site=None
+        self.connected=""
+        self.reading=None
+        self.progress=VideoProgress()
+        self.notice.clear()
         self.target=requested.hwnd if requested else None
+        if requested:
+            self.notice.display(self.target,"FrameKite · 正在准备","正在检查增强组件，请保持播放。",seconds=30)
         self.wait_end=0
         if self.config.follow_site:
             self.sites=SiteStore(self.sites.path)
@@ -725,6 +717,7 @@ class VideoPane:
     def stop(self):
         if self.session:
             self.session.cancel.set()
+            self.notice.clear()
             self.wait_end=0
             self.action.setEnabled(False)
             self.preview.state(True,False)
@@ -737,24 +730,97 @@ class VideoPane:
             return
         while self.session and not self.session.events.empty():
             self.event(self.session.events.get_nowait())
+        if self.session and not self.session.cancel.is_set():
+            if self.connected or self.last_engine or (self.target and self.progress.data):
+                self._refresh_status(time.monotonic())
         if self.session and self.wait_end:
             left=max(0,int(self.wait_end-time.monotonic()+.99))
             if self.wait_label!=left:
                 self.wait_label=left
                 self.set_status(f"等待切回浏览器  ·  {left} 秒","请切回要增强的视频。只连接这一次选中的窗口。",ACCENT)
 
+    def _show_indicator(self, enabled):
+        try:
+            self.hud_preference.save(enabled)
+        except (ValueError, OSError, RuntimeError) as error:
+            self.hud_toggle.setChecked(self.hud_preference.enabled)
+            paint_label(self.saved, str(error), WARM)
+
+    @staticmethod
+    def _panel_text(text):
+        # Keep external RTX status together on the narrow side of the panel.
+        return text.replace("  ·  外置 RTX", "\n外置 RTX").replace("  ·  RTX", "\nRTX")
+
+    def _refresh_status(self, now, *, first=False):
+        cfg = self.session.config
+        hud = self.hud_toggle.isChecked()
+        if not self.connected:
+            reading = self.progress.pending(cfg, now) if cfg.video_core else None
+            if not reading and not self.last_engine:
+                return  # Reported frames still need a visible output window.
+            if not reading:
+                reading = Reading("输出已暂停", "正在等待画面恢复，继续播放即可。", "输出已暂停", True)
+        elif cfg.video_core:
+            reading = self.progress.reading(cfg, now)
+            if reading.measured:
+                self.last = self.progress.data
+        else:
+            # LSFG and Magpie expose a verified output window, not live FPS.
+            detail = self.connected
+            if cfg.enlarge and cfg.generate:
+                detail += "  ·  "+SCALING[cfg.scaler].label
+            reading = Reading("已连接", detail, detail+"  ·  已连接")
+
+        if not first and reading == self.reading and (self.notice.source or not hud):
+            return
+        self.reading = reading
+        if not self.connected and not self.last_engine:
+            title = "正在连接 "+self.browser_name
+            detail = reading.title+"。"+reading.detail
+            self.set_status(title, detail)
+            card = detail+"\n"+STOP+" 取消"
+            if self.notice.source:
+                self.notice.revise("FrameKite · "+title, card)
+            else:
+                self.notice.display(self.target, "FrameKite · "+title, card, seconds=30)
+            return
+
+        headline = reading.title
+        card = reading.detail
+        if self.connected:
+            headline = (self.site.summary if self.site else self.browser_name)+" · "+headline
+            bands = self.site.protection if self.site else cfg.bands
+            if bands in PROTECTION_HINTS:
+                card += "\n"+PROTECTION_HINTS[bands]
+        card += "\n"+STOP+" 停止  ·  切出窗口自动停止"
+        self.set_status(headline, self._panel_text(reading.detail), WARM if reading.warn else ACCENT)
+        if first:
+            self.notice.display(self.target, headline, card, reading.warn)
+        elif hud and not self.notice.source:
+            self.notice.display(self.target, headline, card, reading.warn, seconds=0)
+        else:
+            self.notice.revise(headline, card, reading.warn)
+        if hud:
+            self.notice.compact(reading.compact, reading.warn)
+
     def event(self,data):
         kind=data["type"]
         if kind=="done":
             self.session_error=data["error"]
-            if self.session_error and not self.panel.closing:
-                self.notice.display(self.target,"视频增强未启动",data["error"],True)
-            elif not self.panel.closing and self.target and self.session and self.session.cancel.is_set():
-                self.notice.display(self.target,"视频增强已停止","已恢复浏览器原画。")
+            target=self.target
+            if not self.panel.closing and target:
+                if self.session_error:
+                    title="视频增强已中断" if self.last_engine else "视频增强未启动"
+                    self.notice.display(target,title,self.session_error,True)
+                else:
+                    manual=self.session and self.session.cancel.is_set()
+                    self.notice.display(target,"视频增强已停止",
+                                        "已恢复浏览器原画。" if manual else data["reason"],not manual)
             else:
-                self.notice.hide()
+                self.notice.clear()
             self.session=None
             self.target=None
+            self.connected=""
             self.panel._mode_buttons()
             self.idle(data["reason"])
         elif self.session and not self.session.cancel.is_set():
@@ -764,29 +830,30 @@ class VideoPane:
             elif kind=="connecting":
                 self.wait_end=0
                 self.target=data["hwnd"]
+                self.browser_name=data["name"]
                 self.set_status("已锁定 "+data["name"],"正在等待视频输出，请保持播放。")
+                self.notice.display(self.target,"FrameKite · 正在连接 "+data["name"],
+                                    "请保持视频播放，正在等待实际输出。\n"+STOP+" 取消",seconds=30)
             elif kind=="active":
                 self.action.setText("停止增强")
-                actual={"rife-v4.6":"RIFE 4.6","rife-v4.25":"RIFE 4.25"}.get(data.get("model"),data["engine"])
-                failed=data.get("vsr_failed",False)
-                title="补帧已连接，外置 RTX 未生效" if failed else "视频增强已连接"
+                self.connected=data["engine"]
+                self.browser_name=data["name"]
                 self.site=self.session.site
                 if self.site:
                     self.preview.bands=self.site.protection
                     self.preview.update()
                     self.render_example()
-                    title=self.site.summary+(" · 外置 RTX 未生效" if failed else " · 已连接")
-                self.set_status(self.site.summary if self.site else data["name"]+"  ·  增强中",video_rates(self.last) or actual+" 已连接。切出播放窗口会自动停止。",ACCENT)
-                self.notice.display(self.target,title,actual+"    ·    "+STOP+" 停止",failed)
+                self.reading=None
+                self._refresh_status(time.monotonic(),first=not self.last_engine)
+                self.last_engine=self.connected
             elif kind=="rates":
-                if video_rates(data):
-                    self.last=data
-                    self.detail.setText(video_rates(data))
+                self.progress.update(data,time.monotonic())
             elif kind=="paused":
-                self.set_status("播放已暂停","正在等待画面恢复。")
+                self.connected=""
+                self.reading=None
 
     def shutdown(self):
-        self.notice.hide()
+        self.notice.clear()
         self.unregister()
         if self.save_timer.isActive():
             self.persist()

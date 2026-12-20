@@ -224,3 +224,33 @@ class VideoStore:
             return
         self._raw = _write(self.path,dict(mode=mode,video=asdict(config)))
         self.mode,self.current = mode,config
+
+
+class HudPreference:
+    """Separate display preference so earlier clients can still load video.json."""
+    def __init__(self, path):
+        self.path = Path(path)
+        self.enabled = True
+        self.warning = ""
+        self._raw = None
+        try:
+            _check_path(self.path)
+            self._raw = _read(self.path)
+            enabled = _decode(self._raw, {"enabled"})["enabled"]
+            if type(enabled) is not bool:
+                raise ValueError()
+            self.enabled = enabled
+        except FileNotFoundError:
+            pass
+        except (ValueError, OSError, RuntimeError):
+            self.warning = "无法读取浮窗选项，已保留原文件。"
+
+    def save(self, enabled):
+        if self.warning or type(enabled) is not bool:
+            raise ValueError(self.warning or "浮窗选项无效。")
+        _check_path(self.path)
+        if (_read(self.path) if self.path.exists() else None) != self._raw:
+            raise ValueError("浮窗选项已在其他窗口更改，请重新打开面板。")
+        if enabled != self.enabled:
+            self._raw = _write(self.path, dict(enabled=enabled))
+            self.enabled = enabled

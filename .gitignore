@@ -4,6 +4,7 @@
 /profiles.json
 /video.json
 /video-sites.json
+/video-hud.json
 /smooth-motion.json
 /fsr_sm_lab/
 *.log
