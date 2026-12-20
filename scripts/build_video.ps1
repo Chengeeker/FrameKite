@@ -5,7 +5,7 @@ using namespace Microsoft.CodeAnalysis.CSharp
 using namespace System.Collections.Generic
 using namespace System.IO
 [CmdletBinding()]
-param([Parameter(Mandatory)][switch]$VideoOnly,[switch]$IncludeSelfTest,
+param([Parameter(Mandatory)][switch]$VideoOnly,[switch]$IncludeSelfTest,[switch]$CadenceTrial,
       [string]$InteropPath='C:\Program Files\dotnet\packs\Microsoft.NETCore.App.Ref\8.0.30\analyzers\dotnet\cs')
 $ErrorActionPreference='Stop'
 if (!$VideoOnly -or [Environment]::Version.Major -ne 10) { throw 'Use PowerShell 7.6 -VideoOnly' }
@@ -39,6 +39,7 @@ global using System.Threading.Tasks;
 $trees.Add([CSharpSyntaxTree]::ParseText($globalUsings))
 $custom=Join-Path $projectRoot 'native\video'
 $units=@('BrowserEffects.cs')
+if ($CadenceTrial) { $units+=@('BrowserCadence.cs','VerifyCadence.cs') }
 if ($IncludeSelfTest) { $units+='VideoSelfTest.cs' }
 foreach ($name in $units) {
     $trees.Add([CSharpSyntaxTree]::ParseText([File]::ReadAllText((Join-Path $custom $name)),$null,$name))
@@ -152,6 +153,63 @@ try {
             Pad = new Vector3(bands==2 ? .22f : -1f, bands!=0 ? .80f : 2f, t),'
                 ++$patched
             }
+            if ($CadenceTrial) {
+                switch ($entry.Name) {
+                    'FrameAnalyzer.cs' {
+                        $code=Edit-VideoSource $code 'unsafe class FrameAnalyzer' 'unsafe partial class FrameAnalyzer'
+                        $code=Edit-VideoSource $code 'int tilesX = TilesX, tilesY = TilesY;' 'int tilesX = TilesX, tilesY = TilesY;
+        var (first, end) = InterpolatIt.Core.Pipeline.BrowserCadence.ContentRows(tilesY, TextBands);'
+                        $code=Edit-VideoSource $code 'if (diff > DuplicateThreshold) changed++;' 'if (ty >= first && ty < end && diff > DuplicateThreshold) changed++;'
+                        $code=Edit-VideoSource $code 'if (diff > StrongThreshold) strong++;' 'if (ty >= first && ty < end && diff > StrongThreshold) strong++;'
+                        $code=Edit-VideoSource $code 'int tiles = tilesX * tilesY;' 'int tiles = tilesX * (end - first);'
+                    }
+                    'FrameStore.cs' {
+                        $code=Edit-VideoSource $code 'sealed class FrameStore' 'sealed partial class FrameStore'
+                    }
+                    'EngineStats.cs' {
+                        $code=Edit-VideoSource $code 'sealed class EngineStats' 'sealed partial class EngineStats'
+                    }
+                    'Presenter.cs' {
+                        $code=Edit-VideoSource $code 'ctx.Stats.Presented.Mark(now);' 'ctx.Stats.Submit(now, frame.Kind, ctx.Overlay.IsCloaked);'
+                        $code=Edit-VideoSource $code 'double idle = Math.Max(6 * ctx.SourcePeriod, 0.5);' 'double idle = ctx.Stats.OnlyTextMoving ? 0.10 : Math.Max(6 * ctx.SourcePeriod, 0.5);'
+                    }
+                    'InterpolationSession.Interpolate.cs' {
+                        $code=Edit-VideoSource $code 'new FrameAnalyzer(ctx.Gpu);' 'new FrameAnalyzer(ctx.Gpu) { TextBands = Options.TextBands };'
+                        $code=Edit-VideoSource $code 'estimator.Reset();' 'estimator.Reset();
+                            lastAcceptedTime = 0;
+                            stats.OnlyTextMoving = false;'
+                        $start=$code.IndexOf('if (fs.HasPrevious && fs.ChangedTiles == 0)')
+                        $end=$code.IndexOf('SourceStamp stamp = estimator.Accept(time);')
+                        if ($start -lt 0 -or $end -le $start) { throw 'Cadence source mismatch' }
+                        $code=$code.Substring(0,$start)+'double time = frame.Time;
+                        var decision = BrowserCadence.Classify(fs, estimator.Classify(time),
+                            time - lastAcceptedTime, ctx.SourcePeriod, changes);
+                        if (decision != BrowserCadence.Result.Accept)
+                        {
+                            switch (decision)
+                            {
+                                case BrowserCadence.Result.Duplicate: stats.CountDuplicate(); break;
+                                case BrowserCadence.Result.TextOnly: stats.CountTextOnly(); break;
+                                case BrowserCadence.Result.OffGrid:
+                                    estimator.NoteDropped();
+                                    stats.CountOffGrid();
+                                    break;
+                                default: stats.CountMinor(); break;
+                            }
+                            analyzer.KeepReference();
+                            store.DiscardLast(stored);
+                            continue;
+                        }
+                        stats.OnlyTextMoving = false;
+                        if (fs.HasPrevious && fs.StrongFraction < MinorChange) stats.CountSubtle();
+                        if (ctx.Recorder is { } recorder && ctx.Overlay.IsCloaked) recorder.AddFrame(stored.Texture, w, h, time);
+                        '+$code.Substring($end)
+                        $code=Edit-VideoSource $code 'lastAcceptedTime = time;' ''
+                        $code=Edit-VideoSource $code 'bool cut = fs.HasPrevious' 'lastAcceptedTime = time;
+                        bool cut = fs.HasPrevious'
+                    }
+                }
+            }
             $trees.Add([CSharpSyntaxTree]::ParseText($code,$null,$entry.Name))
         }
     }
@@ -189,4 +247,13 @@ try {
     if (![File]::Exists($file)) { [File]::WriteAllBytes($file,$out.ToArray()) }
     if ((Get-FileHash -LiteralPath $file).Hash -ne $hash) { throw 'Output conflict' }
     [Console]::WriteLine("Video.DirectML SHA256 $hash")
+    if ($CadenceTrial) {
+        [void][Reflection.Assembly]::LoadFrom((Join-Path $portable 'InterpolatIt.Timing.dll'))
+        [void][Reflection.Assembly]::LoadFrom($file)
+        [InterpolatIt.Core.Pipeline.InterpolationSession]::VerifyBrowserCadence()
+        [Console]::WriteLine('Verified browser cadence, text-only rejection and submitted frame counts.')
+        $trial=Join-Path $projectRoot '.local\pack\video-check'
+        [void][Directory]::CreateDirectory($trial)
+        [File]::Copy($file,(Join-Path $trial ([Path]::GetFileName($file))),$false)
+    }
 } finally { $out.Dispose() }
