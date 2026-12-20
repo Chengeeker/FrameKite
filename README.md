@@ -2,7 +2,7 @@
 
 **Windows 实时画面增强工具。** 给游戏补帧，放大低分辨率窗口，或者让浏览器里的视频播放得更流畅。补帧和缩放可以分别开启，也可以按场景搭配。
 
-[安装与依赖](SETUP.md) · [使用指南](GUIDE.md) · [隐私政策](PRIVACY.md) · [第三方声明](THIRD_PARTY_NOTICES.md)
+[安装与依赖](docs/SETUP.md) · [使用指南](docs/GUIDE.md) · [隐私政策](docs/PRIVACY.md) · [第三方声明](docs/THIRD_PARTY_NOTICES.md)
 
 ## 为什么会有帧鸢
 
@@ -34,8 +34,8 @@
 
 | 处理方式 | 字幕区域实测 |
 | --- | --- |
-| 整幅补帧 | ![前后两句字幕被混合，笔画变形](samples/video-89-all.png) |
-| 保留下方字幕 | ![保留原帧字幕，文字清晰](samples/video-89-guard.png) |
+| 整幅补帧 | ![前后两句字幕被混合，笔画变形](framekite/assets/samples/video-89-all.png) |
+| 保留下方字幕 | ![保留原帧字幕，文字清晰](framekite/assets/samples/video-89-guard.png) |
 
 开启保护后，字幕区域沿用相邻原帧，其他区域继续补帧。代价是保护区内的运动仍保留原有节奏。画面中间的文字也可能变形。
 
@@ -55,20 +55,24 @@ python -I -B -m pip install --only-binary=:all: --no-compile --target ".local\qt
 python -I -B -X utf8 .\DLSS-G.pyw
 ```
 
-首次使用请按[安装与依赖](SETUP.md)准备要用的方案。只增强视频可以直接切到「视频增强」，无需安装原神。游戏或小黄鸭安装在其他目录时，复制 [paths.example.ini](paths.example.ini) 到 `.local\paths.ini`，改为自己的目录后重开面板。
+首次使用请按[安装与依赖](docs/SETUP.md)准备要用的方案。只增强视频可以直接切到「视频增强」，无需安装原神。游戏或小黄鸭安装在其他目录时，复制 [paths.example.ini](docs/paths.example.ini) 到 `.local\paths.ini`，改为自己的目录后重开面板。
 
 | 快捷键 | 原神模式 | 视频增强模式 |
 | --- | --- | --- |
 | `Ctrl + Alt + F9` | 运行中标记问题 | 面板停留在视频页时，在浏览器中启动或停止增强 |
 | `Ctrl + Alt + F10` | 停止当前会话 | 停止当前会话 |
 
-游戏性能诊断默认在本地保存。截图和回放默认关闭。驱动模式可能临时调整原神的平滑动作设置，恢复方法见[使用指南](GUIDE.md#选择帧生成后端)。
+游戏性能诊断默认在本地保存。截图和回放默认关闭。驱动模式可能临时调整原神的平滑动作设置，恢复方法见[使用指南](docs/GUIDE.md#选择帧生成后端)。
+
+## 查看源码
+
+[主程序](framekite/) 按[游戏](framekite/game/)、[视频](framekite/video/)、[界面](framekite/ui/)、[外部引擎](framekite/engines/)和[诊断回放](framekite/diagnostics/)分组。开发时可查阅[原生组件](native/)、[构建脚本](scripts/)、[测试与验证](tests/)和[开发验证步骤](docs/SETUP.md#开发验证)。
 
 ## 隐私、开源许可与致谢
 
-- [隐私政策](PRIVACY.md)说明了窗口捕获、域名识别、诊断数据和清理方式。反馈问题前，请先检查截图、录像和日志中的 UID、聊天内容与个人路径。
+- [隐私政策](docs/PRIVACY.md)说明了窗口捕获、域名识别、诊断数据和清理方式。反馈问题前，请先检查截图、录像和日志中的 UID、聊天内容与个人路径。
 - FrameKite 自有代码使用 [GNU GPL v3.0 only](LICENSE)（`GPL-3.0-only`）。独立软件、驱动、模型和其他第三方材料保留各自的许可。
 - 把缩放和补帧放在同一个面板、让用户分别选择的思路，受 [Lossless Scaling（小黄鸭）](https://store.steampowered.com/app/993090/Lossless_Scaling/) 启发。LSFG 依赖用户自行安装的正版软件。
-- 感谢 [Magpie](https://github.com/Blinue/Magpie)、[Interpolate-it](https://github.com/Erik84/Interpolate-it)、[openls](https://github.com/Jossec101/openls)、[MFG Super Motion](https://github.com/NODIX-TECH/MFG-SUPER-MOTION) 及其他项目。具体使用方式、技术参考与版权声明见[第三方声明](THIRD_PARTY_NOTICES.md)。
+- 感谢 [Magpie](https://github.com/Blinue/Magpie)、[Interpolate-it](https://github.com/Erik84/Interpolate-it)、[openls](https://github.com/Jossec101/openls)、[MFG Super Motion](https://github.com/NODIX-TECH/MFG-SUPER-MOTION) 及其他项目。具体使用方式、技术参考与版权声明见[第三方声明](docs/THIRD_PARTY_NOTICES.md)。
 
 FrameKite 由独立开发者 [Chengeeker](https://github.com/Chengeeker) 维护，与上述项目和游戏、硬件厂商没有官方隶属关系。

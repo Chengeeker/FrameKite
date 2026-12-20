@@ -1,0 +1,191 @@
+# Explicit local opt-in only. Build the MIT video core, never an installer or any game binary.
+# Roslyn comes with the signed PowerShell 7.6 installation. All inputs stay offline.
+using namespace Microsoft.CodeAnalysis
+using namespace Microsoft.CodeAnalysis.CSharp
+using namespace System.Collections.Generic
+using namespace System.IO
+[CmdletBinding()]
+param([Parameter(Mandatory)][switch]$VideoOnly,[switch]$IncludeSelfTest)
+$ErrorActionPreference='Stop'
+if (!$VideoOnly -or [Environment]::Version.Major -ne 10) { throw 'Use PowerShell 7.6 -VideoOnly' }
+$projectRoot = Split-Path -Parent $PSScriptRoot
+$work = Join-Path $projectRoot '.local\video-rife-111'
+$inputZip = Join-Path $work 'source-1.1.1.zip'
+$portable = Join-Path $work 'portable\{app}'
+$dest = Join-Path $work 'directml'
+if ((Get-FileHash -LiteralPath $inputZip).Hash -ne 'B592229481B421EE006DEB80DDFEAA69D6DD8657598CC2F102DA0819E7E646C6') {
+    throw 'Unexpected Interpolate-it source archive'
+}
+foreach ($folder in @($work,$dest,$portable)) {
+    if ([Directory]::Exists($folder) -and [DirectoryInfo]::new($folder).LinkTarget) { throw 'Linked path' }
+}
+$null=[Directory]::CreateDirectory($dest)
+$trees=[List[SyntaxTree]]::new()
+$resources=[List[ResourceDescription]]::new()
+$refs=[List[MetadataReference]]::new()
+$globalUsings = @'
+global using System;
+global using System.Collections.Generic;
+global using System.IO;
+global using System.Linq;
+global using System.Net.Http;
+global using System.Threading;
+global using System.Threading.Tasks;
+[assembly:System.Reflection.AssemblyVersion("1.1.1.0")]
+[assembly:System.Reflection.AssemblyTitle("Interpolate-it 1.1.1 / DirectML video only")]
+[assembly:System.Reflection.AssemblyCopyright("Copyright (c) 2026 Erik Robberts, MIT")]
+'@
+$trees.Add([CSharpSyntaxTree]::ParseText($globalUsings))
+$custom=Join-Path $projectRoot 'native\video'
+$units=@('BrowserEffects.cs')
+if ($IncludeSelfTest) { $units+='VideoSelfTest.cs' }
+foreach ($name in $units) {
+    $trees.Add([CSharpSyntaxTree]::ParseText([File]::ReadAllText((Join-Path $custom $name)),$null,$name))
+}
+function Edit-VideoSource([string]$Text,[string]$Find,[string]$With) {
+    if ($Text.IndexOf($Find) -lt 0 -or $Text.IndexOf($Find) -ne $Text.LastIndexOf($Find)) {
+        throw "Expected one occurrence of $Find"
+    }
+    return $Text.Replace($Find,$With)
+}
+$zip=[Compression.ZipFile]::OpenRead($inputZip)
+$patched=0
+try {
+    foreach ($entry in $zip.Entries) {
+        if ($entry.FullName -eq 'Interpolate-it-1.1.1/LICENSE') {
+            $license = [StreamReader]::new($entry.Open())
+            try { [File]::WriteAllText((Join-Path $dest 'LICENSE.txt'),$license.ReadToEnd()) } finally { $license.Dispose() }
+        }
+        if (!$entry.FullName.StartsWith('Interpolate-it-1.1.1/src/InterpolatIt.Core/')) {continue}
+        if ($entry.Name.EndsWith('.hlsl')) {
+            $bytes=[MemoryStream]::new()
+            $src=$entry.Open()
+            try { $src.CopyTo($bytes) } finally { $src.Dispose() }
+            $buffer=$bytes.ToArray()
+            $bytes.Dispose()
+            if ($entry.Name -eq 'Synthesize.hlsl') {
+                $shader=[Text.Encoding]::UTF8.GetString($buffer)
+                $bands=[File]::ReadAllText((Join-Path $custom 'TextBands.hlsl'))
+                $shader=Edit-VideoSource $shader 'float3 _pad;' 'float3 Protection;'
+                $shader=Edit-VideoSource $shader 'float4 main(' ($bands+[Environment]::NewLine+'float4 main(')
+                $shader=Edit-VideoSource $shader 'float2 flowA =' 'float keep = sourceWeight(uv.y);
+    [branch] if (keep >= 1.0) return sourceText(pos.xy);
+    float2 flowA ='
+                $shader=Edit-VideoSource $shader 'return float4(a * m + b * (1.0 - m), 1.0);' 'float4 result = float4(a * m + b * (1.0 - m), 1.0);
+    [branch] if (keep > 0.0) return lerp(result, sourceText(pos.xy), keep);
+    return result;'
+                $buffer=[Text.Encoding]::UTF8.GetBytes($shader)
+                ++$patched
+            }
+            $factory={ return [MemoryStream]::new($buffer,$false) }.GetNewClosure()
+            $resources.Add([ResourceDescription]::new(('Shaders/'+$entry.Name),$factory,$true))
+        } elseif ($entry.Name.EndsWith('.cs')) {
+            $reader=[StreamReader]::new($entry.Open())
+            try { $code=$reader.ReadToEnd() } finally { $reader.Dispose() }
+            if ($entry.Name -eq 'InterpolationSession.Interpolate.cs') {
+                $start=$code.IndexOf("// Vendor providers come from")
+                $end=$code.IndexOf("var backends = EpCatalog.GetBackends();")
+                if ($start -lt 0 -or $end -le $start) { throw 'Source mismatch' }
+                # DirectML is already in the published package. Never ask WinML to provision an external EP.
+                $code=$code.Substring(0,$start)+'if (Options.BackendId != "dml") throw new InvalidOperationException("DirectML only");'+
+                    [Environment]::NewLine+'        '+$code.Substring($end)
+                if ($code.Contains('EnsureProviderAsync')) {throw 'Unexpected additional EP provisioning'}
+                $code=Edit-VideoSource $code 'int maxPixels = InferenceSizing.TierAtOrBelow(Options.MaxInferencePixels);' 'var motionBudget = new MotionBudget();
+        int maxPixels = InferenceSizing.TierAtOrBelow(Options.MaxInferencePixels);'
+                $code=Edit-VideoSource $code 'stats.TargetFps = outputRate;' 'stats.TargetFps = outputRate;
+                        if (motionBudget.Reduce(ref maxPixels, outputRate, 1.0 / period, false) &&
+                            InferenceSizing.For(w,h,maxPixels,chosen.Multiple) != (inferenceWidth, inferenceHeight))
+                        {
+                            ResetTimeline();
+                            foreach (var old in sessions.Values) old.Dispose();
+                            sessions.Clear();
+                            flow = null;
+                            changes.Clear();
+                            maskPair = (-1,-1);
+                            inferenceMs = 0;
+                            generation = 0.006;
+                            id++;
+                            continue;
+                        }'
+                $code=Edit-VideoSource $code 'model = PacingPolicy.Select(period, refresh, Options.Factor, locked).Kind == PacingKind.Continuous ? anyTimestep : chosen;' '
+                            var initialMode = PacingPolicy.Select(period, refresh, Options.Factor, locked);
+                            model = initialMode.Kind == PacingKind.Continuous ? anyTimestep : chosen;
+                            motionBudget.Reduce(ref maxPixels, PacingPolicy.OutputRate(initialMode,refresh), 1.0/period, true);
+                            var size = InferenceSizing.For(w,h,maxPixels,chosen.Multiple);
+                            if (size != (inferenceWidth, inferenceHeight) && sessions.Count == 0)
+                            {
+                                (inferenceWidth, inferenceHeight) = size;
+                                stats.InferenceWidth = inferenceWidth;
+                                stats.InferenceHeight = inferenceHeight;
+                                analyzer.Configure(inferenceWidth, inferenceHeight);
+                                analyzer.Reset();
+                                synthesizer.Configure(inferenceWidth, inferenceHeight);
+                                tensor.Dispose();
+                                tensor = new NativeBuffer(analyzer.TensorBytes);
+                                analyzer.Analyze(stored.View, w, h, w, h, tensor.Pointer);
+                            }'
+                # The movie preset may need both models. Build the second one before
+                # showing the overlay instead of stalling the first cadence switch.
+                $code=Edit-VideoSource $code 'flow = SessionFor(model, inferenceWidth, inferenceHeight);      // seconds, the first time' '
+                            if (chosen.Id != anyTimestep.Id)
+                            {
+                                var other = model.Id == chosen.Id ? anyTimestep : chosen;
+                                SessionFor(other, inferenceWidth, inferenceHeight);
+                                if (ctx.Stop.IsCancellationRequested) return;
+                            }
+                            flow = SessionFor(model, inferenceWidth, inferenceHeight);
+                            discardBefore = Qpc.Now;'
+                $code=Edit-VideoSource $code 'synthesizer.Render(a.View, b.View, w, h, w, h, target.Target);' 'synthesizer.Render(a.View, b.View, w, h, w, h, target.Target, Options.TextBands, p.T);'
+                ++$patched
+            } elseif ($entry.Name -eq 'InterpolationSession.cs') {
+                $code=Edit-VideoSource $code 'if (Options.Passthrough) RunPassthrough();' 'if (Options.Passthrough && Options.Enhance) RunEnhancedVideo();
+            else if (Options.Passthrough) RunPassthrough();'
+                ++$patched
+            } elseif ($entry.Name -eq 'EngineOptions.cs') {
+                $code=Edit-VideoSource $code 'public int Factor' 'public int TextBands { get; init; } = 0;
+    public int Factor'
+                ++$patched
+            } elseif ($entry.Name -eq 'Synthesizer.cs') {
+                $code=Edit-VideoSource $code 'ID3D11RenderTargetView target)' 'ID3D11RenderTargetView target, int bands = 0, float t = 0.5f)'
+                $code=Edit-VideoSource $code 'SnapFlowSquared = SnapFlowPixels * SnapFlowPixels,' 'SnapFlowSquared = SnapFlowPixels * SnapFlowPixels,
+            Pad = new Vector3(bands==2 ? .22f : -1f, bands!=0 ? .80f : 2f, t),'
+                ++$patched
+            }
+            $trees.Add([CSharpSyntaxTree]::ParseText($code,$null,$entry.Name))
+        }
+    }
+} finally { $zip.Dispose() }
+if ($patched -ne 5 -or $resources.Count -ne 5 -or $trees.Count -ne 35+$units.Count) { throw 'Source layout mismatch' }
+foreach ($file in [Directory]::GetFiles($portable,'*.dll') | Sort-Object) {
+    $leaf=[Path]::GetFileName($file)
+    if ($leaf -notmatch '^(System\.|SharpGen\.|Vortice\.|Microsoft\.(Windows\.|ML\.)|WinRT\.|mscorlib|netstandard|InterpolatIt\.Timing)') { continue }
+    try { $null=[Reflection.AssemblyName]::GetAssemblyName($file) } catch { continue }
+    $refs.Add([MetadataReference]::CreateFromFile($file))
+}
+$options=[CSharpCompilationOptions]::new([OutputKind]::DynamicallyLinkedLibrary).
+    WithAllowUnsafe($true).WithOptimizationLevel([OptimizationLevel]::Release).
+    WithNullableContextOptions([NullableContextOptions]::Enable).WithDeterministic($true).
+    WithPlatform([Platform]::X64)
+$comp=[CSharpCompilation]::Create('Video.DirectML',$trees,$refs,$options)
+$loc='C:\Program Files\dotnet\packs\Microsoft.NETCore.App.Ref\8.0.30\analyzers\dotnet\cs'
+$null=[Reflection.Assembly]::LoadFrom("$loc\Microsoft.Interop.SourceGeneration.dll")
+$asm=[Reflection.Assembly]::LoadFrom("$loc\Microsoft.Interop.LibraryImportGenerator.dll")
+$generator=[Activator]::CreateInstance($asm.GetType("Microsoft.Interop.LibraryImportGenerator",$true))
+$driver=[CSharpGeneratorDriver]::Create([IIncrementalGenerator[]]@($generator))
+$generated=$null
+$problems=[System.Collections.Immutable.ImmutableArray[Diagnostic]]::Empty
+$null=$driver.RunGeneratorsAndUpdateCompilation($comp,[ref]$generated,[ref]$problems,[Threading.CancellationToken]::None)
+$problems | ForEach-Object { $_.ToString() }
+$out=[MemoryStream]::new()
+try {
+    $result=$generated.Emit($out,$null,$null,$null,$resources)
+    if (!$result.Success) {
+        $result.Diagnostics | Where-Object Severity -eq Error | Select-Object -First 12 | ForEach-Object { $_.ToString() }
+        throw 'Video build failed'
+    }
+    $hash=[Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($out.ToArray()))
+    $file=Join-Path $dest ('Video.DirectML.'+$hash.Substring(0,12)+'.dll')
+    if (![File]::Exists($file)) { [File]::WriteAllBytes($file,$out.ToArray()) }
+    if ((Get-FileHash -LiteralPath $file).Hash -ne $hash) { throw 'Output conflict' }
+    [Console]::WriteLine("Video.DirectML SHA256 $hash")
+} finally { $out.Dispose() }
