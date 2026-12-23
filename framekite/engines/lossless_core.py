@@ -63,11 +63,17 @@ class _Entry(c.Structure):
 
 def client_pids():
     """Look for a second frontend without opening it or changing its state."""
-    kernel = win.kernel
-    kernel.CreateToolhelp32Snapshot.restype = w.HANDLE
-    first, more = kernel.Process32FirstW, kernel.Process32NextW
-    first.argtypes = more.argtypes = (w.HANDLE,c.POINTER(_Entry))
-    snap = kernel.CreateToolhelp32Snapshot(2,0)  # TH32CS_SNAPPROCESS
+    # Resolve private function objects instead of editing the shared ones:
+    # game_launch sets the same prototypes for its own _Process struct, and
+    # whichever module wrote last used to win, breaking the other one.
+    local = c.WinDLL("kernel32", use_last_error=True)
+    snapshot_fn = local.CreateToolhelp32Snapshot
+    snapshot_fn.argtypes = (w.DWORD, w.DWORD)
+    snapshot_fn.restype = w.HANDLE
+    first, more = local.Process32FirstW, local.Process32NextW
+    first.argtypes = more.argtypes = (w.HANDLE, c.POINTER(_Entry))
+    first.restype = more.restype = w.BOOL
+    snap = snapshot_fn(2, 0)  # TH32CS_SNAPPROCESS
     if not snap or snap == c.c_void_p(-1).value:
         raise OSError("无法核对小黄鸭运行状态。")
     try:
@@ -82,7 +88,7 @@ def client_pids():
             raise OSError("无法读取小黄鸭运行状态。")
         return tuple(found)
     finally:
-        kernel.CloseHandle(snap)
+        win.kernel.CloseHandle(snap)
 
 
 def client_running():
