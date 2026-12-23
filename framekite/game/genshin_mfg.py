@@ -44,6 +44,9 @@ CAP_COUNT = re.compile(r"\[capcount\] callbacks (\d{1,9}), frames (\d{1,9}), "
 OVERLAY = re.compile(r"\[overlay\] NVIDIA's overlay \(nvspcap64\.dll\) (IS|is not) in the engine\b")
 SIGNED_SDK = "[dlssg] FG runtime from native\\libraries\\ (BYO, verified NVIDIA signature)"
 HUD_UNAVAILABLE = "[hud] SMHUD is not available"
+# Lowering our output under NVIDIA's desktop statistics layer is a one-shot
+# race. Retrying it forever makes the overlay and the game title flicker.
+DESKTOP_RETRY_LIMIT = 6
 # Super Motion 1.1.5 reports the cropped client separately from the WGC frame
 # (which may also contain a caption and borders).
 PLACEMENT = re.compile(r"\[upscale\] (\d+)x(\d+) of the window -> (\d+)x(\d+) on the (\d+)x(\d+) screen\b")
@@ -51,6 +54,22 @@ PICTURE = "[screen] window shown with its first picture"
 RETURNED = "[window] the window is back - output shown"
 UPSCALE_ERRORS = (" failed", "compiler unavailable", "no descriptor heap", "cannot write format",
                   "the pointer thread did not start", "HDR is kept as HDR")
+
+
+def desktop_next_delay(state, spent):
+    """Return the short retry delay, or None to keep the normal cadence.
+
+    Only a "pending" result means SetWindowPos was issued and the order still
+    needs confirming. Repeating that call every tick reorders the whole topmost
+    band, which is visible as the NVIDIA overlay and the game title flickering.
+    Win the race a few times, then leave the composition alone.
+
+    `spent` is the shared budget across rebinds: a window-mode change must not
+    hand back a fresh allowance, or the flicker returns on every switch.
+    """
+    if state!="pending" or spent>=DESKTOP_RETRY_LIMIT:
+        return None
+    return .15
 
 
 def overlay_target(source_pid, worker_pid):
@@ -475,6 +494,9 @@ def run(target, multiplier, counter, duration=0, tick=None, *, settings=None, ch
         from framekite.diagnostics.live_metrics import LiveTools
         tools = LiveTools(native_counter=True)
     restarts = []
+    # Shared across rebinds: a window-mode change must not re-arm the short
+    # z-order retry, or the NVIDIA overlay flickers again on every switch.
+    desktop_budget = [0]
 
     def forward(event):
         if fullscreen and event["type"] == "source" and (event["width"], event["height"]) != fullscreen:
@@ -492,7 +514,7 @@ def run(target, multiplier, counter, duration=0, tick=None, *, settings=None, ch
                     if not matches_fullscreen(target, fullscreen):
                         raise RuntimeError("请保持原神 %d×%d 无边框全屏。" % fullscreen)
                 return _run_once(target, desired, duration, tick, changes, cancel, forward, tools,
-                                 fullscreen=fullscreen)
+                                 fullscreen=fullscreen, desktop_budget=desktop_budget)
             finally:
                 if tools:
                     tools.close()
@@ -519,10 +541,13 @@ def run(target, multiplier, counter, duration=0, tick=None, *, settings=None, ch
                 desired.update(validate(changes.get_nowait()))
 
 
-def _run_once(target, settings, duration, tick, changes, cancel, emit, tools=None, *, fullscreen=None):
+def _run_once(target, settings, duration, tick, changes, cancel, emit, tools=None, *, fullscreen=None,
+              desktop_budget=None):
     hwnd, pid = target
     if not (settings["fg_enabled"] or settings["scale_enabled"]):
         raise ValueError("画面缩放和帧生成均已关闭。")
+    if desktop_budget is None:
+        desktop_budget = [0]
     meter = Meter(hwnd, emit, settings=settings)
     if not meter.generating:
         tools = None  # Scaling has no LF_FG_TRACE or DLSS-G runtime.
@@ -649,11 +674,16 @@ def _run_once(target, settings, duration, tick, changes, cancel, emit, tools=Non
             if meter.ready and now >= next_desktop:
                 next_desktop = now + .8
                 state = nv_desktop.maintain((hwnd, pid), worker.pid)
+                # The budget lives in the caller so a window-mode change cannot
+                # reset it. Without that, every rebind re-arms the short retry
+                # and the overlay flickers again each time the mode changes.
+                retry = desktop_next_delay(state, desktop_budget[0])
+                if retry is not None:
+                    desktop_budget[0] += 1
+                    next_desktop = now + retry
                 if state and state != desktop_state:
                     desktop_state = state
                     meter.report("desktop_overlay", state=state)
-                    if state == "pending":
-                        next_desktop = now + .15
             if not meter.generating:
                 if duration and now - start >= duration:
                     break

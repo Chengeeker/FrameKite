@@ -38,7 +38,7 @@ class LaunchTests(unittest.TestCase):
             launch.launch_driver_game(fullscreen=True,prepare=lambda:None)
         self.start.assert_called_once_with([str(launch.GAME), "-screen-fullscreen", "1",
             "-screen-width", "2560", "-screen-height", "1440", "-window-mode", "borderless"],
-            cwd=launch.GAME.parent)
+            cwd=launch.GAME.parent, creationflags=launch.subprocess.CREATE_NO_WINDOW)
         self.start.return_value.terminate.assert_not_called()
 
     def test_driver_preparation_is_inside_guard_with_no_implicit_size(self):
@@ -47,7 +47,9 @@ class LaunchTests(unittest.TestCase):
             client=launch.launch_driver_game(prepare=lambda: events.append("prepare"))
         self.assertEqual(events,["idle","prepare","idle"])
         self.assertIs(client,self.start.return_value)
-        self.start.assert_called_once_with([str(launch.GAME)],cwd=launch.GAME.parent)
+        self.start.assert_called_once_with(
+            [str(launch.GAME)],cwd=launch.GAME.parent,
+            creationflags=launch.subprocess.CREATE_NO_WINDOW)
 
     def test_driver_race_does_not_launch_second_client(self):
         with patch.object(launch,"_check_idle",side_effect=[None,RuntimeError("已启动")]):
@@ -72,7 +74,7 @@ class LaunchTests(unittest.TestCase):
         self.assertEqual(self.k.CloseHandle.call_args_list, [call(11), call(9)])
         self.start.assert_called_once_with([str(launch.GAME), "-screen-fullscreen", "1",
             "-screen-width", "2560", "-screen-height", "1440", "-window-mode", "borderless"],
-            cwd=launch.GAME.parent)
+            cwd=launch.GAME.parent, creationflags=launch.subprocess.CREATE_NO_WINDOW)
 
     def test_fullscreen_rejects_offset_border_or_wrong_monitor(self):
         target = 900,12345

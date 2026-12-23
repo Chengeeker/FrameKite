@@ -116,6 +116,9 @@ def _launch(*, fullscreen, prepare=None):
             if prepare is not None:
                 prepare()
                 _check_idle()  # The official launcher does not share our mutex.
-            return subprocess.Popen([str(GAME), *args], cwd=GAME.parent)
+            # CREATE_NO_WINDOW keeps a console from flashing over the game while
+            # the client starts. The game draws its own window either way.
+            return subprocess.Popen([str(GAME), *args], cwd=GAME.parent,
+                                    creationflags=subprocess.CREATE_NO_WINDOW)
     except OSError as exc:
         raise RuntimeError(f"原神启动失败，系统错误 {exc.winerror or exc.errno}。") from exc

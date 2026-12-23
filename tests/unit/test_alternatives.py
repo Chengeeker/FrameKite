@@ -154,6 +154,78 @@ class MagpieSafety(unittest.TestCase):
             alt.run(session,(10,42))
         run.assert_not_called()
 
+
+class WindowFullscreenDemotion(unittest.TestCase):
+    """Scaling must never take frame generation down with it."""
+
+    @staticmethod
+    def geometry(width,height):
+        return alt.win.WindowGeometry(width,height,width,height,0)
+
+    def test_fullscreen_window_skips_scaling_but_keeps_generating(self):
+        session=Session(validate(dict(scale_enabled=1,fg_backend=LOSSLESS,multiplier=2)))
+        with patch.object(alt,"_check_window",return_value=True), \
+             patch.object(alt.win,"stop_requested",return_value=False), \
+             patch.object(alt.win,"window_geometry",return_value=self.geometry(2560,1440)), \
+             patch.object(alt.win,"bounds",return_value=((0,0),(2560,1440))), \
+             patch.object(alt,"_lossless",return_value="ok") as lossless:
+            self.assertEqual(alt.run(session,(10,42)),"ok")
+        lossless.assert_called_once()
+        self.assertFalse(session.settings["scale_enabled"])
+        self.assertTrue(session.settings["fg_enabled"])
+        kinds=[session.events.get_nowait()["type"] for _ in range(session.events.qsize())]
+        self.assertIn("scale_skipped",kinds)
+
+    def test_scaling_only_reports_the_real_reason(self):
+        session=Session(validate(dict(scale_enabled=1,fg_enabled=0,mp_mode=3)))
+        with patch.object(alt,"_check_window",return_value=True), \
+             patch.object(alt.win,"stop_requested",return_value=False), \
+             patch.object(alt.win,"window_geometry",return_value=self.geometry(2560,1440)), \
+             patch.object(alt.win,"bounds",return_value=((0,0),(2560,1440))), \
+             patch.object(mp,"Worker") as run,self.assertRaisesRegex(RuntimeError,"缩放没有放大空间"):
+            alt.run(session,(10,42))
+        run.assert_not_called()
+
+    def test_smaller_window_keeps_scaling(self):
+        session=Session(validate(dict(scale_enabled=1,fg_backend=LOSSLESS,multiplier=2)))
+        with patch.object(alt,"_check_window",return_value=True), \
+             patch.object(alt.win,"stop_requested",return_value=False), \
+             patch.object(alt.win,"window_geometry",return_value=self.geometry(1920,1080)), \
+             patch.object(alt.win,"bounds",return_value=((0,0),(2560,1440))), \
+             patch.object(alt,"_lossless",return_value="ok"):
+            self.assertEqual(alt.run(session,(10,42)),"ok")
+        self.assertTrue(session.settings["scale_enabled"])
+        self.assertEqual(session.events.qsize(),0)
+
+    def test_shrinking_the_window_restores_scaling_in_the_same_session(self):
+        session=Session(validate(dict(scale_enabled=1,fg_backend=LOSSLESS,multiplier=2)))
+        state={"full":True}
+        calls=[]
+
+        def geometry(*_):
+            return self.geometry(*( (2560,1440) if state["full"] else (1920,1080) ))
+
+        def lossless(s,target):
+            calls.append(dict(s.settings))
+            if len(calls)==1:
+                # The user shrinks the game to 1080p while the session runs.
+                state["full"]=False
+                raise alt._ScaleNow()
+            return "scaled ok"
+
+        with patch.object(alt,"_check_window",return_value=True), \
+             patch.object(alt.win,"stop_requested",return_value=False), \
+             patch.object(alt.win,"window_geometry",side_effect=geometry), \
+             patch.object(alt.win,"bounds",return_value=((0,0),(2560,1440))), \
+             patch.object(alt,"_lossless",side_effect=lossless):
+            self.assertEqual(alt.run(session,(10,42)),"scaled ok")
+        self.assertEqual(len(calls),2)
+        self.assertFalse(calls[0]["scale_enabled"])
+        self.assertTrue(calls[1]["scale_enabled"])
+        kinds=[session.events.get_nowait()["type"] for _ in range(session.events.qsize())]
+        self.assertIn("scale_skipped",kinds)
+        self.assertIn("scale_restored",kinds)
+
     def test_untrusted_download_fails_closed(self):
         with TemporaryDirectory() as tmp,patch.object(mp,"DIR",Path(tmp)):
             (Path(tmp)/"Magpie-v0.13.0-x64.zip").write_bytes(b"not Magpie")

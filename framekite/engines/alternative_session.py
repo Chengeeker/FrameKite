@@ -46,11 +46,40 @@ def _check_window(session, target):
     geom = win.window_geometry(hwnd,pid)
     if not geom or win.user.GetForegroundWindow()!=hwnd:
         raise RuntimeError("目标窗口不在前台。")
-    if session.settings["scale_enabled"]:
-        sw,sh = win.bounds(hwnd,None,True)[1]
-        if geom.client_w>=sw or geom.client_h>=sh:
-            raise RuntimeError("请在游戏中选择比屏幕小的窗口分辨率，再启用画面缩放。")
     return True
+
+
+def scaling_fits(session, target):
+    """Report whether the source window is genuinely smaller than its monitor.
+
+    Scaling can only enlarge a window that has room to grow. A window already
+    at (or beyond) the monitor size is a no-op, but it must never stop frame
+    generation: the two effects are chosen separately. Callers demote the
+    request to frame-generation-only instead of aborting the session.
+    """
+    if not session.settings["scale_enabled"]:
+        return True
+    hwnd,pid = target
+    geom = win.window_geometry(hwnd,pid)
+    if not geom:
+        return False
+    sw,sh = win.bounds(hwnd,None,True)[1]
+    return geom.client_w < sw and geom.client_h < sh
+
+
+def scaling_requested(session):
+    """Whether the profile still asks for scaling, ignoring a live demotion.
+
+    `run` lowers `scale_enabled` for the duration of a session when the window
+    has no room to grow. The profile itself must keep the request so a later
+    1080p window — or the next launch — scales again without re-enabling it.
+    """
+    wanted = getattr(session,"scale_requested",None)
+    return bool(session.settings["scale_enabled"] if wanted is None else wanted)
+
+
+class _ScaleNow(Exception):
+    """Leave the current engine session so a scaled one can be started."""
 
 
 def _magpie(session,target):
@@ -133,6 +162,11 @@ def _lossless(session,target):
             while not _cancelled(session) and win.owner(hwnd)==pid:
                 if session.demo and win.user.GetForegroundWindow()!=hwnd:
                     break
+                # Scaling was skipped because the window filled the monitor.
+                # Restart the engine as soon as the window has room to grow so
+                # switching back to a smaller window scales without a relaunch.
+                if not options.scaler and scaling_requested(session) and scaling_fits(session,target):
+                    raise _ScaleNow()
                 now = time.monotonic()
                 for event in child.drain():
                     if event["type"]=="active":
@@ -168,8 +202,32 @@ def _lossless(session,target):
 def run(session,target):
     if _cancelled(session) or not _check_window(session,target):
         return ""
-    if magpie_mode(session.settings):
-        return _magpie(session,target)
-    if lossless_mode(session.settings):
-        return _lossless(session,target)
-    raise ValueError("连接期间已切换引擎，请重新连接。")
+    while True:
+        if not scaling_fits(session,target):
+            if not session.settings["fg_enabled"]:
+                # Scaling is the only requested effect and it cannot enlarge a
+                # window already at monitor size, so there is nothing to run.
+                raise RuntimeError("窗口已达到屏幕尺寸，缩放没有放大空间。请缩小游戏窗口，或改开帧生成。")
+            # Scaling has no room to grow, but frame generation is independent.
+            # Keep the session alive and continue with scaling switched off.
+            session.events.put(dict(type="scale_skipped",reason="window_fullscreen"))
+            session.scale_requested = True
+            session.settings = dict(session.settings,scale_enabled=0)
+        elif not session.settings["scale_enabled"] and scaling_requested(session):
+            # The window has room to grow again. Restore the profile's own
+            # request before routing so the right backend is chosen.
+            session.settings = dict(session.settings,scale_enabled=1)
+            session.events.put(dict(type="scale_restored"))
+        try:
+            if magpie_mode(session.settings):
+                return _magpie(session,target)
+            if lossless_mode(session.settings):
+                return _lossless(session,target)
+            raise ValueError("连接期间已切换引擎，请重新连接。")
+        except _ScaleNow:
+            # The window has room to grow again. Restart with scaling enabled
+            # rather than asking the user to stop and reconnect.
+            session.settings = dict(session.settings,scale_enabled=1)
+            session.events.put(dict(type="scale_restored"))
+            if _cancelled(session):
+                return ""

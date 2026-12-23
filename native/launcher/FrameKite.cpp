@@ -37,11 +37,17 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR args, int) {
     if (test) SetEnvironmentVariableW(L"QT_QPA_PLATFORM", L"offscreen");
     auto command = L"\"" + python + L"\" -I -B -X utf8 \"" + entry + L"\"";
     if (test) command += L" --self-test";
+    // The child must never flash a console: the engine DLLs load native
+    // helpers that would otherwise allocate one and steal input focus from the
+    // game the user is playing.
     STARTUPINFOW startup{};
     startup.cb = sizeof(startup);
+    startup.dwFlags = STARTF_USESHOWWINDOW;
+    startup.wShowWindow = SW_HIDE;
     PROCESS_INFORMATION child{};
     if (!CreateProcessW(python.c_str(), command.data(), nullptr, nullptr, FALSE,
-                        CREATE_UNICODE_ENVIRONMENT, nullptr, root.c_str(), &startup, &child)) {
+                        CREATE_UNICODE_ENVIRONMENT | CREATE_NO_WINDOW, nullptr, root.c_str(),
+                        &startup, &child)) {
         return fail(L"无法启动随附的运行环境。请将完整压缩包解压到本地可写目录。");
     }
     CloseHandle(child.hThread);

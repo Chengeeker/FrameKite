@@ -6,7 +6,7 @@ A verified Z order says nothing about which process NVIDIA is counting.
 import os
 from pathlib import Path
 
-from framekite.windows_api import c, w, user, kernel, owner
+from framekite.windows_api import _Monitor, c, w, user, kernel, owner
 
 
 user.FindWindowW.argtypes = (w.LPCWSTR, w.LPCWSTR)
@@ -14,6 +14,14 @@ user.FindWindowW.restype = w.HWND
 user.GetWindow.argtypes = (w.HWND, w.UINT)
 user.GetWindow.restype = w.HWND
 user.SetWindowPos.argtypes = (w.HWND, w.HWND, c.c_int, c.c_int, c.c_int, c.c_int, w.UINT)
+user.GetWindowRect.argtypes = (w.HWND, c.POINTER(w.RECT))
+user.GetWindowRect.restype = w.BOOL
+user.MonitorFromWindow.argtypes = (w.HWND, w.DWORD)
+user.MonitorFromWindow.restype = w.HANDLE
+user.GetMonitorInfoW.argtypes = (w.HANDLE, c.c_void_p)
+_ENUMPROC = c.WINFUNCTYPE(w.BOOL, w.HWND, w.LPARAM)
+user.EnumWindows.argtypes = (_ENUMPROC, w.LPARAM)
+user.EnumWindows.restype = w.BOOL
 GWL_EXSTYLE = -20
 TOPMOST, TRANSPARENT, TOOLWINDOW, LAYERED = 8, 0x20, 0x80, 0x80000
 PREVIOUS = 3  # GW_HWNDPREV
@@ -73,6 +81,49 @@ def _output(worker_pid):
     out = user.FindWindowW(*OUTPUT)
     if _visible(out, TOPMOST | TOOLWINDOW | TRANSPARENT) and owner(out) == worker_pid:
         return out
+    return _owned_output(worker_pid)
+
+
+def _owned_output(worker_pid):
+    """Find the presenter Lossless Scaling creates inside our own worker.
+
+    It is a visible topmost window owned by the worker that covers most of a
+    monitor. Matching on shape rather than a class name keeps this working
+    across engine versions. Only windows owned by the verified worker pid are
+    ever considered, and the caller re-checks the owner before acting.
+    """
+    if not worker_pid:
+        return None
+    found = []
+
+    @_ENUMPROC
+    def collect(hwnd, _):
+        if owner(hwnd) != worker_pid or not _visible(hwnd, TOPMOST):
+            return True
+        style = user.GetWindowLongW(hwnd, GWL_EXSTYLE)
+        # The presenter is a plain layered-capable topmost window. Skip the
+        # transparent click-through helpers and the tool windows our own HUD
+        # creates; moving those reorders the band without any visible benefit.
+        if style & (TRANSPARENT | TOOLWINDOW):
+            return True
+        rect = w.RECT()
+        if not user.GetWindowRect(hwnd, c.byref(rect)):
+            return True
+        width, height = rect.right - rect.left, rect.bottom - rect.top
+        if width < 320 or height < 180:
+            return True
+        screen = user.MonitorFromWindow(hwnd, 2)
+        info = _Monitor(c.sizeof(_Monitor))
+        if not screen or not user.GetMonitorInfoW(screen, c.byref(info)):
+            return True
+        area = info.screen
+        if width >= (area.right - area.left) * .8 and height >= (area.bottom - area.top) * .8:
+            found.append(int(hwnd))
+        return True
+
+    if not user.EnumWindows(collect, 0):
+        return None
+    return found[0] if found else None
 
 
 def _same_monitor(anchor, out):

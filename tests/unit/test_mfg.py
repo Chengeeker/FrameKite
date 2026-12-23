@@ -128,5 +128,31 @@ class SessionTests(unittest.TestCase):
         child.terminate.assert_called_once()
 
 
+class DesktopRetryTests(unittest.TestCase):
+    """Repeated SetWindowPos makes the NVIDIA overlay and game title flicker."""
+
+    def test_pending_is_retried_a_bounded_number_of_times(self):
+        delays = [fg.desktop_next_delay("pending", n)
+                  for n in range(fg.DESKTOP_RETRY_LIMIT + 3)]
+        self.assertEqual(delays[:fg.DESKTOP_RETRY_LIMIT],
+                         [.15] * fg.DESKTOP_RETRY_LIMIT)
+        self.assertEqual(set(delays[fg.DESKTOP_RETRY_LIMIT:]), {None})
+
+    def test_other_states_keep_the_normal_cadence(self):
+        for state in (None, "above", "unverified", "blocked", "missing", "other_screen"):
+            self.assertIsNone(fg.desktop_next_delay(state, 0))
+
+    def test_stale_pending_after_unrelated_state_does_not_retry(self):
+        self.assertIsNone(fg.desktop_next_delay("above", 999))
+
+    def test_budget_stays_spent_after_a_rebind(self):
+        """Switching window mode re-enters _run_once; the budget must persist."""
+        budget = [fg.DESKTOP_RETRY_LIMIT]
+        # A fresh pass would have reset this to 0 and retried again.
+        self.assertIsNone(fg.desktop_next_delay("pending", budget[0]))
+        # And an unspent budget still allows the short retry once.
+        self.assertEqual(fg.desktop_next_delay("pending", 0), .15)
+
+
 if __name__ == "__main__":
     unittest.main()

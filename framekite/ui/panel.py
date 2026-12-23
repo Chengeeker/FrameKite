@@ -1497,6 +1497,7 @@ class Panel(QWidget):
     def _idle(self, summary=""):
         self.test.setText("无声测试  ▼")
         self._clear_capture()
+        self._scale_skipped = False
         self._features()
         if summary:
             self.status("待启动",summary)
@@ -1737,6 +1738,15 @@ class Panel(QWidget):
         elif kind == "alternative_paused":
             self._clear_capture()
             self.status("已暂停","切回原窗口后继续。",WARM)
+        elif kind == "scale_skipped":
+            # Scaling could not enlarge a window already at monitor size. The
+            # session continues with frame generation only.
+            self._scale_skipped = True
+            self.note("窗口已达到屏幕尺寸，本次只补帧，未做缩放。缩小游戏窗口可恢复缩放。",WARM)
+        elif kind == "scale_restored":
+            # The window shrank again, so scaling was restarted without a relaunch.
+            self._scale_skipped = False
+            self.note("窗口已缩小，正在恢复画面缩放。",ACCENT)
         elif kind == "resizing":
             self._clear_capture()
             title = "正在重启外置引擎" if data.get("requested") else "正在重新匹配窗口"
