@@ -1738,6 +1738,8 @@ class Panel(QWidget):
         elif kind == "alternative_paused":
             self._clear_capture()
             self.status("已暂停","切回原窗口后继续。",WARM)
+        elif kind == "waiting_foreground":
+            self.status("等待原神","请把原神切到最前面，连接会自动继续。",WARM)
         elif kind == "scale_skipped":
             # Scaling could not enlarge a window already at monitor size. The
             # session continues with frame generation only.

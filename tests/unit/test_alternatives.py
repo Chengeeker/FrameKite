@@ -2,6 +2,7 @@ import ctypes as c
 import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
+import time
 import unittest
 from unittest.mock import Mock, patch
 
@@ -148,10 +149,28 @@ class MagpieSafety(unittest.TestCase):
 
     def test_focus_loss_before_capture(self):
         session=Session(validate(dict(scale_enabled=1,fg_enabled=0,mp_mode=3)))
+        original=alt._check_window
         with patch.object(alt.win,"foreground_game",return_value=None), \
              patch.object(alt.win,"stop_requested",return_value=False), \
+             patch.object(alt,"_check_window",
+                          side_effect=lambda s,t: original(s,t,timeout=.2)), \
              patch.object(mp,"Worker") as run,self.assertRaises(RuntimeError):
             alt.run(session,(10,42))
+        run.assert_not_called()
+
+    def test_covered_game_reports_without_waiting(self):
+        """A visible game behind another window is a real mismatch, not a switch."""
+        session=Session(validate(dict(scale_enabled=1,fg_enabled=0,mp_mode=3)))
+        geom=alt.win.WindowGeometry(1920,1080,1920,1080,0)
+        started=time.monotonic()
+        with patch.object(alt.win,"foreground_game",return_value=None), \
+             patch.object(alt.win,"stop_requested",return_value=False), \
+             patch.object(alt.win,"window_geometry",return_value=geom), \
+             patch.object(alt.win.user,"GetForegroundWindow",return_value=999), \
+             patch.object(mp,"Worker") as run, \
+             self.assertRaisesRegex(RuntimeError,"被其他窗口挡住"):
+            alt.run(session,(10,42))
+        self.assertLess(time.monotonic()-started,5.0)
         run.assert_not_called()
 
 

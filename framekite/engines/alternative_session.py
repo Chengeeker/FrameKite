@@ -30,7 +30,7 @@ def _cancelled(session):
     return session.cancel.is_set() or win.stop_requested()
 
 
-def _check_window(session, target):
+def _check_window(session, target, *, timeout=15.0):
     hwnd,pid = target
     if session.demo:
         if pid!=os.getpid():
@@ -41,11 +41,33 @@ def _check_window(session, target):
             if _cancelled(session):
                 return False
             session.cancel.wait(.04)
-    elif win.foreground_game(engine.GAME)!=target:
-        raise RuntimeError("请切回已启动的官方原神窗口。")
+    else:
+        # The panel asks the user to switch back within 15 seconds, so the
+        # window is often still minimized when this runs. Window construction
+        # and activation arrive a moment later; give the switch a short grace
+        # period instead of failing the whole session on the first tick.
+        #
+        # Only a minimized or hidden game means the user is still switching.
+        # A visible game owned by another window is a real mismatch and should
+        # report immediately rather than stall for the whole grace period.
+        geom_now = win.window_geometry(hwnd,pid)
+        if geom_now is not None and win.user.GetForegroundWindow()!=hwnd:
+            raise RuntimeError("原神被其他窗口挡住了。请把它切到最前面，再点连接。")
+        end = time.monotonic()+timeout
+        # Tell the panel why nothing has started yet instead of leaving the
+        # previous status on screen for the whole grace period.
+        session.events.put(dict(type="waiting_foreground"))
+        while time.monotonic()<end:
+            if _cancelled(session):
+                return False
+            if win.foreground_game(engine.GAME)==target:
+                break
+            session.cancel.wait(.05)
+        if win.foreground_game(engine.GAME)!=target:
+            raise RuntimeError("请把原神切到最前面，再点连接。")
     geom = win.window_geometry(hwnd,pid)
     if not geom or win.user.GetForegroundWindow()!=hwnd:
-        raise RuntimeError("目标窗口不在前台。")
+        raise RuntimeError("目标窗口不在前台，请把原神切到最前面再点连接。")
     return True
 
 
