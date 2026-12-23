@@ -143,6 +143,10 @@ def inject(pid, fps):
     shared = Shared().open()
     process = None
     try:
+        # Publish the request before the stub loads: it reads the value as soon
+        # as its worker finds the frame-limit variable, so writing afterwards
+        # would race the first write.
+        shared.request(fps)
         process = kernel.OpenProcess(PROCESS_ALL, False, pid)
         if not process:
             raise RuntimeError(f"无法打开游戏进程，系统错误 {ctypes.get_last_error()}。")
@@ -172,7 +176,7 @@ def inject(pid, fps):
         finally:
             kernel.VirtualFreeEx(process, remote, 0, MEM_RELEASE)
 
-        shared.request(fps)
+        shared.request(fps)  # Re-assert in case the game reset it during load.
         return shared
     except BaseException:
         shared.close()

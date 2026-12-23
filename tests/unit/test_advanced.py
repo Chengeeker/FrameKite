@@ -3,6 +3,7 @@ import ctypes
 import json
 import os
 from pathlib import Path
+import re
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
@@ -107,6 +108,16 @@ class SharedMemoryTests(unittest.TestCase):
 
 
 class InjectionGuardTests(unittest.TestCase):
+    def test_status_map_matches_the_native_enum(self):
+        """The C++ stub and this module must agree on every status code."""
+        source = (Path(__file__).resolve().parents[2]
+                  / "native" / "framecap" / "FrameCap.cpp").read_text(encoding="utf-8")
+        pairs = dict(re.findall(r"(\w+) = (\d+),", source))
+        expected = {"Idle": 0, "Ready": 1, "BadSection": 2, "BadPattern": 3,
+                    "BadVariable": 4, "BadWrite": 5}
+        self.assertEqual({k: int(v) for k, v in pairs.items() if k in expected}, expected)
+        self.assertEqual(set(framecap.STATUS), set(expected.values()))
+
     def test_missing_stub_reports_a_clear_error(self):
         with patch.object(framecap, "STUB", Path("does-not-exist.dll")):
             with self.assertRaisesRegex(RuntimeError, "没有包含帧率上限组件"):

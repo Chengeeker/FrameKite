@@ -6,11 +6,13 @@
 // the il2cpp code section and writes the requested value.
 //
 // Compared with the upstream stub this build:
-//   * drops the Zydis dependency (11 MB of source) in favour of a small x86-64
-//     length decoder that only needs to cover the instruction forms the target
-//     prologue can contain;
-//   * exposes the result through a small shared-memory block so the panel can
-//     report success or the exact failure instead of a dialog inside the game.
+//   * keeps only the frame-limit write. The mobile-UI hook upstream also
+//     installs is unrelated to frame rate, so the Zydis dependency it needs
+//     (11 MB of vendored source) is gone entirely;
+//   * bounds-checks every derived address, so an unrecognised game build
+//     reports a status instead of reading or writing outside the section;
+//   * exposes the result through a shared-memory block, so the panel can show
+//     the exact outcome instead of opening a dialog inside the game.
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <Windows.h>
@@ -46,6 +48,9 @@ namespace {
     Shared* g_shared = nullptr;
     HANDLE g_mapping = nullptr;
     int32_t* g_framerate = nullptr;
+    // File mapping sizes are DWORD parameters; keep the size explicit so no
+    // narrowing conversion is needed at the call sites.
+    constexpr DWORD SHARED_BYTES = sizeof(Shared);
 
     // The frame-limit setter starts with "mov ecx, 60 ; call". Locating that
     // call and following the chain reaches the assignment of the limit.
@@ -54,62 +59,6 @@ namespace {
 
     void Publish(Status status) {
         if (g_shared) g_shared->status = static_cast<int32_t>(status);
-    }
-
-    // Return the length in bytes of the instruction at code. Only the forms a
-    // function prologue can start with are accepted; anything else is treated
-    // as unsupported so the hook is skipped rather than corrupting the game.
-    int InstructionLength(const uint8_t* code) {
-        const uint8_t op = code[0];
-
-        // REX prefixes (0x40-0x4F) may precede the real opcode.
-        size_t i = 0;
-        bool rexW = false;
-        if ((op & 0xF0) == 0x40) {
-            rexW = (op & 0x08) != 0;
-            i = 1;
-        }
-        const uint8_t primary = code[i];
-
-        // push/pop r64, nop, int3, ret
-        if (primary >= 0x50 && primary <= 0x5F) return static_cast<int>(i + 1);
-        if (primary >= 0x90 && primary <= 0x99) return static_cast<int>(i + 1);
-        if (primary == 0xC3) return static_cast<int>(i + 1);
-        if (primary == 0xCC) return static_cast<int>(i + 1);
-
-        // sub rsp, imm8/imm32
-        if (primary == 0x83 && i + 1 < 16) {
-            const uint8_t modrm = code[i + 1];
-            if ((modrm & 0xC0) == 0xC0 && ((modrm >> 3) & 7) == 5) return static_cast<int>(i + 3);
-        }
-        if (primary == 0x81 && i + 1 < 16) {
-            return static_cast<int>(i + 6);
-        }
-
-        // mov r64, r/m64 (0x89 /r)
-        if (primary == 0x89 && i + 1 < 16) {
-            const uint8_t modrm = code[i + 1];
-            if ((modrm & 0xC0) == 0xC0) return static_cast<int>(i + 2);
-            if (modrm == 0x0F || (modrm & 0xC0) == 0x40) return static_cast<int>(i + 3);
-            return static_cast<int>(i + 6);
-        }
-
-        // lea
-        if (primary == 0x8D) {
-            const uint8_t modrm = code[i + 1];
-            if ((modrm & 0xC0) == 0xC0) return static_cast<int>(i + 2);
-            if ((modrm & 0xC0) == 0x40) return static_cast<int>(i + 3);
-            return static_cast<int>(i + 6);
-        }
-
-        // endbr64
-        if (primary == 0xF3 && i + 3 < 16 && code[i + 1] == 0x0F && code[i + 2] == 0x1E &&
-            code[i + 3] == 0xFA) {
-            return static_cast<int>(i + 4);
-        }
-
-        (void)rexW;
-        return 0;  // Unsupported prologue form.
     }
 
     bool WriteLimit(int32_t value) {
@@ -123,13 +72,13 @@ namespace {
         return true;
     }
 
-    bool LocateLimit() {
+    Status LocateLimit() {
         const auto base = reinterpret_cast<uint8_t*>(GetModuleHandleW(nullptr));
-        if (!base) return false;
+        if (!base) return Status::BadSection;
         const auto dos = reinterpret_cast<PIMAGE_DOS_HEADER>(base);
-        if (dos->e_magic != IMAGE_DOS_SIGNATURE) return false;
+        if (dos->e_magic != IMAGE_DOS_SIGNATURE) return Status::BadSection;
         const auto nt = reinterpret_cast<PIMAGE_NT_HEADERS>(base + dos->e_lfanew);
-        if (nt->Signature != IMAGE_NT_SIGNATURE) return false;
+        if (nt->Signature != IMAGE_NT_SIGNATURE) return Status::BadSection;
 
         const auto section = IMAGE_FIRST_SECTION(nt);
         const uint8_t* code = nullptr;
@@ -147,7 +96,7 @@ namespace {
                 break;
             }
         }
-        if (!code || size < PATTERN_SIZE) return false;
+        if (!code || size < PATTERN_SIZE) return Status::BadSection;
 
         for (size_t offset = 0; offset + PATTERN_SIZE + 8 < size; offset++) {
             if (std::memcmp(code + offset, PATTERN, PATTERN_SIZE) != 0) continue;
@@ -185,9 +134,9 @@ namespace {
             if (info.State != MEM_COMMIT) continue;
 
             g_framerate = variable;
-            return true;
+            return Status::Ready;
         }
-        return false;
+        return Status::BadPattern;
     }
 
     DWORD WINAPI Worker(void*) {
@@ -198,11 +147,12 @@ namespace {
         GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
                            GET_MODULE_HANDLE_EX_FLAG_PIN,
                            reinterpret_cast<LPCWSTR>(&Worker), &pinned);
+        (void)pinned;  // The pin is the effect; the handle itself is unused.
         g_mapping = CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE,
-                                       0, sizeof(Shared), SHARED_NAME);
+                                       0, SHARED_BYTES, SHARED_NAME);
         if (g_mapping) {
             g_shared = static_cast<Shared*>(MapViewOfFile(g_mapping, FILE_MAP_ALL_ACCESS,
-                                                          0, 0, sizeof(Shared)));
+                                                          0, 0, SHARED_BYTES));
             if (g_shared) {
                 g_shared->status = static_cast<int32_t>(Status::Idle);
                 g_shared->applied = 0;
@@ -210,17 +160,24 @@ namespace {
         }
 
         // The il2cpp section is only mapped once the game finishes loading it.
+        // A matching pattern whose variable cannot be validated is final for
+        // this game build, so stop instead of retrying for a minute.
+        Status located = Status::BadSection;
         for (int attempt = 0; attempt < 300; attempt++) {
-            if (LocateLimit()) break;
+            located = LocateLimit();
+            if (g_framerate) break;
+            if (located == Status::BadPattern) break;
             Sleep(200);
         }
         if (!g_framerate) {
-            Publish(Status::BadVariable);
+            Publish(located);
             return 1;
         }
 
+        // The panel writes the requested limit before the loader returns, so a
+        // value below the minimum means the request never arrived.
         const int32_t wanted = g_shared ? g_shared->requested : 0;
-        if (!WriteLimit(wanted > 0 ? wanted : 0)) {
+        if (wanted < FPS_MIN || wanted > FPS_MAX || !WriteLimit(wanted)) {
             Publish(Status::BadWrite);
             return 1;
         }
