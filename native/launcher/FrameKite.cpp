@@ -39,11 +39,10 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR args, int) {
     if (test) command += L" --self-test";
     // The child must never flash a console: the engine DLLs load native
     // helpers that would otherwise allocate one and steal input focus from the
-    // game the user is playing.
+    // game the user is playing. CREATE_NO_WINDOW alone is enough; SW_HIDE would
+    // also hide the panel window the child creates.
     STARTUPINFOW startup{};
     startup.cb = sizeof(startup);
-    startup.dwFlags = STARTF_USESHOWWINDOW;
-    startup.wShowWindow = SW_HIDE;
     PROCESS_INFORMATION child{};
     if (!CreateProcessW(python.c_str(), command.data(), nullptr, nullptr, FALSE,
                         CREATE_UNICODE_ENVIRONMENT | CREATE_NO_WINDOW, nullptr, root.c_str(),
