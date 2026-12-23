@@ -1,5 +1,6 @@
 """Exercise the actual panel against a temporary store. No capture or engine."""
 from pathlib import Path
+from types import SimpleNamespace
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 import sys
@@ -83,6 +84,24 @@ def check(w, path):
     assert not w.video_mode and not w.video.registered
     w.manage.menu().aboutToShow.emit()
     assert all("原神画质" not in action.text() for action in w.manage.menu().actions())
+    # The advanced page is a stable entry after the About taps unlock it, and
+    # must stay out of the menu until then.
+    support = w.support_menu
+    support.aboutToShow.emit()
+    # The panel reads the real store, so force the locked state explicitly
+    # rather than depending on what this machine happens to have unlocked.
+    with patch.object(w,"_advanced",
+                      return_value=SimpleNamespace(unlocked=False,direct_launch=False,
+                                                   framecap=False,fps_limit=120)):
+        support.aboutToShow.emit()
+        assert all(a.text() != "高级功能" for a in support.actions() if a.isVisible())
+    with patch.object(w,"_advanced",
+                      return_value=SimpleNamespace(unlocked=True,direct_launch=False,
+                                                   framecap=False,fps_limit=120)):
+        support.aboutToShow.emit()
+        advanced_entry = [a for a in support.actions() if a.text() == "高级功能"]
+        assert len(advanced_entry) == 1 and advanced_entry[0].isVisible()
+        assert support.actions()[-1].text() == "高级功能"
     assert w.switches["fg_enabled"].isChecked() and w.monitor.isVisible()
     assert w.launch.isVisible() == (w._screen_size() == (2560,1440))
     with patch.object(w,"_screen_size",return_value=(2560,1440)), patch.object(w,"toggle") as launch:

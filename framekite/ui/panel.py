@@ -38,6 +38,9 @@ from framekite import windows_api as win
 APP_NAME = "FrameKite 帧鸢"
 TITLE = f"{APP_NAME} · 原神"
 PRESETS = (120, 180, 240, 360)
+# Entries that stay in the support menu. The advanced page is appended
+# separately because it only appears after the About version taps.
+SUPPORT_ITEMS = ("检查更新", "开放源代码许可", "隐私政策", "关于应用")
 
 
 def box(owner=None, *, horizontal=False, gap=0, margin=(0, 0, 0, 0)):
@@ -250,8 +253,15 @@ class Panel(QWidget):
         self.support = button("关于与支持", kind="compare")
         self.support.setToolTip(f"{APP_NAME} {VERSION}（{BUILD}）")
         menu = QMenu(self.support)
-        for title in ("检查更新", "开放源代码许可", "隐私政策", "关于应用"):
+        for title in SUPPORT_ITEMS:
             menu.addAction(title, partial(self.show_support, title))
+        self.support_menu = menu
+        # The advanced page is a stable entry once unlocked: rebuilding on each
+        # open means the item appears immediately after the version taps, with
+        # no need to restart the panel.
+        self.advanced_action = menu.addAction("高级功能", self.open_advanced)
+        self.advanced_action.setVisible(False)
+        menu.aboutToShow.connect(self._sync_support_menu)
         self.support.setMenu(menu)
         tools.addWidget(self.support)
         nav.addLayout(tools)
@@ -321,6 +331,11 @@ class Panel(QWidget):
         """Read the advanced settings, falling back to locked defaults."""
         from framekite.advanced import Advanced
         return Advanced()
+
+    def _sync_support_menu(self):
+        """Show the advanced entry only once the About taps have unlocked it."""
+        if self.advanced_action is not None:
+            self.advanced_action.setVisible(self._advanced().activated)
 
     def _settings_page(self):
         panel = QWidget()

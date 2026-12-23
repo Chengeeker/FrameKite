@@ -69,7 +69,10 @@ def check():
         setup.reject()
         from framekite.ui.qt_app_info import Reader, license_files
         actions = window.support.menu().actions()
-        assert [a.text() for a in actions] == ["检查更新", "开放源代码许可", "隐私政策", "关于应用"]
+        # The advanced entry is appended after the fixed items and stays hidden
+        # until the About version taps unlock it, so compare only what is shown.
+        assert [a.text() for a in actions[:4]] == ["检查更新", "开放源代码许可", "隐私政策", "关于应用"]
+        assert all(a.text() == "高级功能" for a in actions[4:])
         for index, phrase in ((1, "GPL-3.0-only"), (2, "Chengeeker")):
             actions[index].trigger()
             app.processEvents()
