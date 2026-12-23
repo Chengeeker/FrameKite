@@ -6,14 +6,12 @@ verified pid it already owns, so a stale or foreign process cannot be targeted.
 """
 import ctypes
 from ctypes import wintypes as w
-import os
-from pathlib import Path
 import struct
 
-from framekite import LOCAL, PACKAGE, ROOT
+from framekite import ASSETS
 from framekite.advanced import FPS_MAX, FPS_MIN
 
-STUB = PACKAGE / "assets" / "FrameCap.dll"
+STUB = ASSETS / "FrameCap.dll"
 SHARED_NAME = r"Local\FrameKite.FrameCap.v1"
 
 kernel = ctypes.WinDLL("kernel32", use_last_error=True)
