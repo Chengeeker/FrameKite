@@ -4,6 +4,7 @@ from queue import Empty, SimpleQueue
 from threading import Thread
 from urllib.parse import quote
 
+from framekite.advanced import ADVANCED_TAPS, Advanced
 from framekite import PORTABLE, ROOT, updates
 from framekite.ui.panel import APP_NAME, box, button, dark_bar, label
 from framekite.ui.qt_style import ACCENT, mark
@@ -37,7 +38,13 @@ class About(QDialog):
         icon.setPixmap(image)
         layout.addWidget(icon)
         layout.addWidget(centered(APP_NAME, "brand"))
-        layout.addWidget(centered(version_text(VERSION, BUILD), "value"))
+        # A plain label stays quiet for normal use, but counting taps on the
+        # version line is the conventional way to expose an advanced page.
+        self.version = centered(version_text(VERSION, BUILD), "value")
+        self.version.setCursor(Qt.PointingHandCursor)
+        self.taps = 0
+        self.version.mousePressEvent = self._tap
+        layout.addWidget(self.version)
         layout.addWidget(centered("Windows x64  ·  " + ("便携版" if PORTABLE else "源码版"), "hint"))
         layout.addSpacing(6)
         layout.addWidget(centered("Chengeeker（个人开发者）"))
@@ -45,6 +52,27 @@ class About(QDialog):
         layout.addSpacing(8)
         layout.addWidget(button("关闭", self.accept))
         dark_bar(self)
+
+    def _tap(self, event):
+        """Count presses on the version line; unlock the advanced page on the 7th."""
+        from PySide6.QtCore import QEvent
+        if event.type() != QEvent.MouseButtonPress or event.button() != Qt.LeftButton:
+            return
+        self.taps += 1
+        if self.taps >= ADVANCED_TAPS:
+            self.taps = 0
+            self._unlock()
+            self.accept()
+
+    def _unlock(self):
+        """Persist the unlock and open the advanced page on the parent panel."""
+        try:
+            Advanced().unlock()
+        except (OSError, ValueError):
+            return
+        open_page = getattr(self.parent(), "open_advanced", None)
+        if callable(open_page):
+            open_page()
 
 
 def _query(preview, inbox):

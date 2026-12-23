@@ -247,6 +247,12 @@ def package():
         shutil.copy2(ROOT / name, dest)
     shutil.copyfile(ROOT / "scripts/portable/quickstart.txt", STAGE / "使用说明.txt")
     shutil.copyfile(WORK / "FrameKite.exe", STAGE / "FrameKite.exe")
+    # Optional FPS-unlock stub. It is only loaded when the user unlocks the
+    # advanced page and enables it, so a build without it stays functional.
+    stub = WORK / "FrameCap.dll"
+    if stub.is_file():
+        (APP / "assets").mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(stub, APP / "assets" / "FrameCap.dll")
     extract_zip(DOWNLOADS / "python.zip", APP / "runtime")
     for group, names in qt_files().items():
         for name in names:

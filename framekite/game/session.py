@@ -12,7 +12,8 @@ from framekite.game import game_launch
 
 
 class Session:
-    def __init__(self, settings, test_target=None, *, launch_size=None, fullscreen=False, restore=False):
+    def __init__(self, settings, test_target=None, *, launch_size=None, fullscreen=False,
+                 restore=False, direct_launch=False, framecap=None):
         self.events = queue.SimpleQueue()
         self.changes = queue.SimpleQueue()
         self.cancel = threading.Event()
@@ -22,6 +23,10 @@ class Session:
         self.refresh = 60
         self.fullscreen = fullscreen
         self.restore = restore
+        # Advanced options, both off unless the user unlocked and enabled them.
+        self.direct_launch = bool(direct_launch)
+        self.framecap = framecap
+        self.shared = None
         self.demo = bool(test_target and test_target[1] == os.getpid())
         self.driver = not (self.demo or restore) and driver_mode(settings)
         self.lsfg = bool(not restore and settings.get("fg_enabled") and lossless_mode(settings))
@@ -51,6 +56,30 @@ class Session:
             last, mismatches = target, 0
             self.cancel.wait(.4)
         raise RuntimeError("等待超过 10 分钟，请将原神还原到前台后重试。")
+
+    def _launch_directly(self):
+        """Start YuanShen.exe itself and wait for its window, then unlock fps."""
+        self.events.put({"type": "launching"})
+        client = game_launch.launch_game_directly()
+        self.events.put({"type": "launched", "pid": client.pid})
+        target = self._wait(pid=client.pid)
+        if target and self.framecap:
+            self._apply_framecap(target[1])
+        return target
+
+    def _apply_framecap(self, pid):
+        """Load the optional stub into the freshly started game.
+
+        A failure here must not stop frame generation: the user still gets the
+        rest of the session, and the panel reports why unlocking did not apply.
+        """
+        from framekite import frame_cap as helper
+        try:
+            self.shared = helper.inject(pid, self.framecap)
+        except (OSError, RuntimeError, ValueError) as exc:
+            self.events.put({"type": "framecap_failed", "message": str(exc)})
+            return
+        self.events.put({"type": "framecap_applied", "fps": self.framecap})
 
     def _drive(self, preference):
         if self.test_target is not None:
@@ -98,7 +127,10 @@ class Session:
                     raise ValueError("独立引擎只连接已有窗口。")
                 from framekite.engines import alternative_session
                 alternative_session.preflight(self.settings,refresh=self.refresh)
-                target = self.test_target or self._wait()
+                target = self.test_target
+                if not target and self.direct_launch:
+                    target = self._launch_directly()
+                target = target or self._wait()
                 if target and not self.cancel.is_set():
                     if not self.changes.empty():
                         raise RuntimeError("独立引擎设置已变化，请重新连接。")
@@ -156,5 +188,13 @@ class Session:
                     error = " ".join(filter(None,(error,"驱动设置未恢复。",str(exc),smooth_motion.RECOVER)))
             if registered:
                 win.user.UnregisterHotKey(None, 1)
+            if self.shared:
+                # Release the block the stub reports through. The game keeps the
+                # applied limit until it exits; only our own mapping goes away.
+                try:
+                    self.shared.close()
+                except OSError:
+                    pass
+                self.shared = None
             self.events.put({"type": "done", "error": error,
                              "summary": result.summary() if result else summary})

@@ -309,6 +309,19 @@ class Panel(QWidget):
         dialog.setAttribute(Qt.WA_DeleteOnClose)
         dialog.open()
 
+    def open_advanced(self):
+        """Open the advanced page after the About dialog unlocked it."""
+        from framekite.advanced import Advanced
+        from framekite.ui.qt_advanced import AdvancedDialog
+        dialog = AdvancedDialog(self, Advanced())
+        dialog.setAttribute(Qt.WA_DeleteOnClose)
+        dialog.open()
+
+    def _advanced(self):
+        """Read the advanced settings, falling back to locked defaults."""
+        from framekite.advanced import Advanced
+        return Advanced()
+
     def _settings_page(self):
         panel = QWidget()
         panel.setObjectName("right")
@@ -1649,7 +1662,11 @@ class Panel(QWidget):
         self.status("检查环境","正在校验引擎文件和驱动配置…",ACCENT)
         self._action("取消","stop")
         settings = self.store.current
-        self.session = Session(settings,target,launch_size=launch_size,fullscreen=fullscreen)
+        advanced = self._advanced()
+        self.session = Session(
+            settings,target,launch_size=launch_size,fullscreen=fullscreen,
+            direct_launch=advanced.direct_launch,
+            framecap=advanced.fps_limit if advanced.framecap else None)
         self.session.refresh = self.rate
         self._features()
         if not self.session.driver and settings["fg_enabled"]:
@@ -1740,6 +1757,14 @@ class Panel(QWidget):
             self.status("已暂停","切回原窗口后继续。",WARM)
         elif kind == "waiting_foreground":
             self.status("等待原神","请把原神切到最前面，连接会自动继续。",WARM)
+        elif kind == "launching":
+            self.status("正在启动原神","跳过启动器，直接打开游戏客户端。",ACCENT)
+        elif kind == "launched":
+            self.status("已启动原神","等待游戏窗口，登录后会自动继续。",ACCENT)
+        elif kind == "framecap_applied":
+            self.note(f"帧率上限已启用为 {data['fps']} FPS。",ACCENT)
+        elif kind == "framecap_failed":
+            self.note("帧率上限未生效：" + str(data.get("message", "")),WARM)
         elif kind == "scale_skipped":
             # Scaling could not enlarge a window already at monitor size. The
             # session continues with frame generation only.

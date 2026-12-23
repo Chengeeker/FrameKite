@@ -1,0 +1,128 @@
+"""Advanced settings and the FPS-unlock module, with no game or real injection."""
+import ctypes
+import json
+import os
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import unittest
+from unittest.mock import patch
+
+from framekite import advanced, framecap
+from framekite.advanced import ADVANCED_TAPS, FPS_DEFAULT, FPS_MAX, FPS_MIN, Advanced
+
+
+class AdvancedStoreTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = self.enterContext(TemporaryDirectory())
+        self.path = Path(self.temp) / "advanced.json"
+
+    def test_defaults_are_locked_and_off(self):
+        store = Advanced(self.path)
+        self.assertFalse(store.activated)
+        self.assertFalse(store.framecap)
+        self.assertFalse(store.direct_launch)
+        self.assertEqual(store.fps_limit, FPS_DEFAULT)
+        self.assertFalse(self.path.exists())
+
+    def test_unlock_persists_for_later_sessions(self):
+        Advanced(self.path).unlock()
+        self.assertTrue(Advanced(self.path).unlocked)
+
+    def test_framecap_requires_the_unlock(self):
+        store = Advanced(self.path)
+        with self.assertRaisesRegex(ValueError, "解锁"):
+            store.set_framecap(True)
+        self.assertFalse(store.framecap)
+
+    def test_direct_launch_is_independent_of_the_unlock(self):
+        store = Advanced(self.path)
+        store.set_direct_launch(True)
+        self.assertTrue(store.direct_launch)
+        self.assertFalse(store.activated)
+        self.assertTrue(Advanced(self.path).direct_launch)
+
+    def test_limit_range_is_enforced(self):
+        store = Advanced(self.path)
+        store.unlock()
+        for bad in (FPS_MIN - 1, FPS_MAX + 1, 0, -1, 99999):
+            with self.assertRaises(ValueError):
+                store.set_framecap(True, bad)
+        for good in (FPS_MIN, 60, 120, FPS_MAX):
+            store.set_framecap(True, good)
+            self.assertEqual(Advanced(self.path).fps_limit, good)
+
+    def test_corrupt_file_falls_back_to_locked(self):
+        self.path.write_text("{ nope", encoding="utf-8")
+        store = Advanced(self.path)
+        self.assertFalse(store.activated)
+        self.assertTrue(store.warning)
+
+    def test_hand_edited_file_cannot_grant_the_feature(self):
+        self.path.write_text(json.dumps({
+            "version": 1, "activated": False, "framecap": True,
+            "fps_limit": 120, "direct_launch": False}), encoding="utf-8")
+        store = Advanced(self.path)
+        self.assertFalse(store.activated)
+        self.assertFalse(store.framecap)
+
+    def test_unknown_or_missing_keys_are_rejected(self):
+        for payload in ({"version": 1, "activated": True},
+                        {"version": 2, "activated": True, "framecap": False,
+                         "fps_limit": 120, "direct_launch": False},
+                        {"version": 1, "activated": True, "framecap": False,
+                         "fps_limit": 120, "direct_launch": False, "extra": 1}):
+            self.path.write_text(json.dumps(payload), encoding="utf-8")
+            self.assertFalse(Advanced(self.path).unlocked)
+
+    def test_tap_count_is_seven(self):
+        self.assertEqual(ADVANCED_TAPS, 7)
+
+
+class SharedMemoryTests(unittest.TestCase):
+    def test_request_round_trips_through_the_block(self):
+        with framecap.Shared() as shared:
+            shared.request(144)
+            status, requested, applied = shared._read()
+            self.assertEqual(status, 0)
+            self.assertEqual(requested, 144)
+            self.assertEqual(applied, 0)
+
+    def test_request_rejects_out_of_range(self):
+        with framecap.Shared() as shared:
+            for bad in (FPS_MIN - 1, FPS_MAX + 1, 0):
+                with self.assertRaises(ValueError):
+                    shared.request(bad)
+
+    def test_describe_maps_every_known_status(self):
+        with framecap.Shared() as shared:
+            for code in framecap.STATUS:
+                ctypes.memmove(shared.view, code.to_bytes(4, "little", signed=True), 4)
+                self.assertEqual(shared.describe(), framecap.STATUS[code])
+
+    def test_close_is_idempotent(self):
+        shared = framecap.Shared().open()
+        shared.close()
+        shared.close()
+        self.assertIsNone(shared.view)
+
+
+class InjectionGuardTests(unittest.TestCase):
+    def test_missing_stub_reports_a_clear_error(self):
+        with patch.object(framecap, "STUB", Path("does-not-exist.dll")):
+            with self.assertRaisesRegex(RuntimeError, "没有包含帧率上限组件"):
+                framecap.inject(1, 120)
+
+    def test_invalid_pid_or_limit_is_refused_before_any_handle(self):
+        with patch.object(framecap, "STUB", Path(__file__)):
+            for pid in (0, -1, "1234", None):
+                with self.assertRaises(ValueError):
+                    framecap.inject(pid, 120)
+            for fps in (0, FPS_MIN - 1, FPS_MAX + 1):
+                with self.assertRaises(ValueError):
+                    framecap.inject(1234, fps)
+
+    def test_process_open_failure_closes_the_block(self):
+        with patch.object(framecap, "STUB", Path(__file__)), \
+             patch.object(framecap.kernel, "OpenProcess", return_value=None):
+            with self.assertRaisesRegex(RuntimeError, "无法打开游戏进程"):
+                framecap.inject(1234, 120)

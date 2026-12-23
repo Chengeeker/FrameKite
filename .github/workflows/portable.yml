@@ -36,6 +36,9 @@ jobs:
       - name: Build the windowed launcher with the static CRT
         shell: cmd
         run: call scripts\portable\launcher.cmd
+      - name: Build the optional FPS-unlock stub
+        shell: cmd
+        run: call scripts\build_frame_cap.cmd
       - name: Package binaries and matching sources
         run: python -I -B -X utf8 scripts/portable/package.py package
       - name: Move the extracted archive and start the real EXE without system Python

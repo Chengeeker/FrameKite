@@ -78,6 +78,16 @@ def launch_game(size: tuple[int, int], *, fullscreen=False) -> int:
     return _launch(fullscreen=True).pid
 
 
+def launch_game_directly():
+    """Start YuanShen.exe on its own, without the miHoYo launcher.
+
+    The game client is a standalone executable that shows its own login screen;
+    the launcher only handles updates and the account SDK. Returns the process
+    handle so a caller can watch for exit without ever closing the game.
+    """
+    return _launch(fullscreen=False)
+
+
 def launch_driver_game(*, fullscreen=False, prepare):
     """Return a process handle to observe exit without ever closing the game."""
     if type(fullscreen) is not bool:
