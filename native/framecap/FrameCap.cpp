@@ -13,8 +13,8 @@
 //     reports a status instead of reading or writing outside the section;
 //   * exposes the result through a shared-memory block, so the panel can show
 //     the exact outcome instead of opening a dialog inside the game.
-#define WIN32_LEAN_AND_MEAN
-#define NOMINMAX
+// WIN32_LEAN_AND_MEAN and NOMINMAX come from the build script's /D flags;
+// redefining them here would trip C4005 under /WX.
 #include <Windows.h>
 #include <cstddef>
 #include <cstdint>
@@ -50,7 +50,7 @@ namespace {
     int32_t* g_framerate = nullptr;
     // File mapping sizes are DWORD parameters; keep the size explicit so no
     // narrowing conversion is needed at the call sites.
-    constexpr DWORD SHARED_BYTES = sizeof(Shared);
+    constexpr DWORD SHARED_BYTES = static_cast<DWORD>(sizeof(Shared));
 
     // The frame-limit setter starts with "mov ecx, 60 ; call". Locating that
     // call and following the chain reaches the assignment of the limit.
@@ -64,10 +64,10 @@ namespace {
     bool WriteLimit(int32_t value) {
         if (!g_framerate || value < FPS_MIN || value > FPS_MAX) return false;
         DWORD old = 0;
-        if (!VirtualProtect(g_framerate, sizeof(int32_t), PAGE_READWRITE, &old)) return false;
+        if (!VirtualProtect(g_framerate, sizeof(*g_framerate), PAGE_READWRITE, &old)) return false;
         *g_framerate = value;
-        VirtualProtect(g_framerate, sizeof(int32_t), old, &old);
-        FlushInstructionCache(GetCurrentProcess(), g_framerate, sizeof(int32_t));
+        VirtualProtect(g_framerate, sizeof(*g_framerate), old, &old);
+        FlushInstructionCache(GetCurrentProcess(), g_framerate, sizeof(*g_framerate));
         if (g_shared) g_shared->applied = value;
         return true;
     }
@@ -77,22 +77,23 @@ namespace {
         if (!base) return Status::BadSection;
         const auto dos = reinterpret_cast<PIMAGE_DOS_HEADER>(base);
         if (dos->e_magic != IMAGE_DOS_SIGNATURE) return Status::BadSection;
-        const auto nt = reinterpret_cast<PIMAGE_NT_HEADERS>(base + dos->e_lfanew);
+        if (dos->e_lfanew <= 0) return Status::BadSection;
+        const auto nt = reinterpret_cast<PIMAGE_NT_HEADERS>(
+            base + static_cast<size_t>(dos->e_lfanew));
         if (nt->Signature != IMAGE_NT_SIGNATURE) return Status::BadSection;
 
         const auto section = IMAGE_FIRST_SECTION(nt);
         const uint8_t* code = nullptr;
         size_t size = 0;
         for (WORD i = 0; i < nt->FileHeader.NumberOfSections; i++) {
-            const char name[9] = {
-                static_cast<char>(section[i].Name[0]), static_cast<char>(section[i].Name[1]),
-                static_cast<char>(section[i].Name[2]), static_cast<char>(section[i].Name[3]),
-                static_cast<char>(section[i].Name[4]), static_cast<char>(section[i].Name[5]),
-                static_cast<char>(section[i].Name[6]), static_cast<char>(section[i].Name[7]), 0
-            };
-            if (std::strncmp(name, "il2cpp", 6) == 0) {
-                code = base + section[i].VirtualAddress;
-                size = section[i].Misc.VirtualSize;
+            // Section names are not guaranteed to be NUL-terminated, so compare
+            // exactly six bytes rather than scanning for a terminator.
+            if (std::memcmp(section[i].Name, "il2cpp", 6) != 0) continue;
+            const auto* start = base + static_cast<size_t>(section[i].VirtualAddress);
+            const size_t extent = section[i].Misc.VirtualSize;
+            if (extent) {
+                code = start;
+                size = extent;
                 break;
             }
         }
