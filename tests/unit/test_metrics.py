@@ -203,10 +203,18 @@ class LiveRateTests(unittest.TestCase):
         self.assertEqual(log.intervals[3][1],1_080_000)
 
     def test_focus_return_resets_but_a_foreground_stall_is_not_trimmed(self):
+        """A stall long enough to be a suspension must not become a slow frame.
+
+        The old rule ranked the worst 1% of intervals over the whole history, so
+        one 2.3 s gap while the window was away pinned Low to ~1 fps and it
+        never recovered. Only the recent window is scored now.
+        """
         old = [(1+i/100,False,0) for i in range(251)]
         self.tick(3.5,old)
         self.tick(5.8,[])
-        self.assertEqual(self.tick(6.1,[(6,False,0)])["low"],1.19)
+        # The 2.3 s gap is outside the scoring window, so the steady 100 fps
+        # stream is what remains.
+        self.assertEqual(self.tick(6.1,[(6,False,0)])["low"],100)
         self.reset(7)
         new = [(8+i/100,False,0) for i in range(201)]
         self.assertEqual(self.tick(10,new),dict(fps=100,low=100,base=100,base_low=100,

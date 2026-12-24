@@ -8,6 +8,14 @@ import time
 BASE_LABELS = {"game": "游戏", "capture": "捕获", "present": "实帧"}
 FPS_WINDOW = .4
 FAST_PERIOD = .10
+# No consumer display runs anywhere near this. A chain faster than this is a
+# helper surface (compositor, UI overlay), never the game's presented frames.
+PLAUSIBLE_FPS = 1000.0
+# Low-frame scoring looks at the last few seconds, and ignores gaps that are
+# almost certainly not a measured frame: a suspended process, a lost sample, or
+# a mode switch. A real stutter is far shorter than this and is still counted.
+LOW_WINDOW = 5.0
+LOW_FLOOR_FPS = 1.0
 
 
 def marked_pacing(report):
@@ -109,6 +117,10 @@ class FrameRates:
     def _game_stream(self, now):
         # A small hysteresis avoids alternating between two similarly busy
         # chains. The rate is computed between events, never buffer arrivals.
+        #
+        # Prefer chains whose rate is physically possible. A helper chain can
+        # present thousands of times a second (compositor or UI overlays), and
+        # picking it by event count alone reported rates like 3278 fps.
         scores = {}
         for key, stream in self.chains.items():
             if now-stream[-1] > .7 or stream[-1]-stream[0] < .35:
@@ -118,8 +130,13 @@ class FrameRates:
                 if stamp < stream[-1]-1:
                     break
                 count += 1
-            if count >= 10:
-                scores[key] = count
+            if count < 10:
+                continue
+            rate = FrameRates.current(stream)
+            if rate is None or rate > PLAUSIBLE_FPS:
+                # Far above any real display: this is not the game's main chain.
+                continue
+            scores[key] = count
         if not scores:
             return None
         best = max(scores, key=scores.get)
@@ -144,12 +161,22 @@ class FrameRates:
         if len(stream) < 2 or end - stream[-1] >= 1:
             return None, None
         fps = FrameRates.current(stream)
-        # Do not shorten the Low history or discard long foreground gaps.
-        points = list(stream)
+        # Score the recent window only. The history holds unavoidable gaps
+        # (level loads, alt-tab, overlay pauses); ranking the worst 1% across
+        # all of it turned a single 250 ms stall into a single-digit Low that
+        # never recovered for the rest of the session.
+        points = [stamp for stamp in stream if stamp >= end-LOW_WINDOW]
+        if len(points) < 2:
+            points = list(stream)[-2:]
         n = len(points)-1
         if n < 100:
             return fps, None
-        slow = sorted((b-a for a,b in zip(points,points[1:])),reverse=True)[:math.ceil(n/100)]
+        gaps = [b-a for a,b in zip(points,points[1:])]
+        # Drop gaps far beyond any plausible frame time: a lost wake-up or a
+        # suspended process is not a measured slow frame.
+        limit = 1/LOW_FLOOR_FPS
+        gaps = [gap for gap in gaps if gap <= limit] or gaps
+        slow = sorted(gaps,reverse=True)[:math.ceil(len(gaps)/100)]
         return fps, round(1/statistics.fmean(slow), 2)
 
     def sample(self):

@@ -26,7 +26,6 @@ class FrameHud(QWidget):
         self.values = ("—",)*4
         self.base_label = "捕获"
         self.target = None
-        self.last_raise = 0.
         self.rect_cache = None
         self.notice_until = 0.
         self.notice = ""
@@ -68,14 +67,16 @@ class FrameHud(QWidget):
                 return
         x = origin[0] + (area[0]-round(self.width()*dpr)-gap if corner&1 else gap)
         y = origin[1] + (area[1]-round(self.height()*dpr)-gap if corner&2 else gap)
-        now = time.monotonic()
-        if self.rect_cache!=(x,y) or now-self.last_raise>=.5:
+        # Reorder only when the counter actually moved. Re-issuing SetWindowPos
+        # on a timer re-sorts the entire topmost band, which the NVIDIA overlay
+        # renders as constant flicker; the counter sits still for minutes at a
+        # time, so there is nothing to re-assert.
+        if self.rect_cache != (x,y):
             # Topmost without activation or resize. Coordinate space is physical
-            # pixels, including on screens with a negative desktop origin.
+            # pixels, including a negative desktop origin.
             anchor = nv_desktop.hud_anchor(worker_pid)
             win.user.SetWindowPos(int(self.winId()), anchor or -1, x,y,0,0, 0x0010 | 0x0001)
             self.rect_cache = x,y
-            self.last_raise = now
             self.update()
 
     def paintEvent(self, event):
