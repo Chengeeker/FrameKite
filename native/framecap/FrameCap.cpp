@@ -15,8 +15,8 @@
 //     status instead of reading or writing outside the module;
 //   * exposes the result through a shared-memory block, so the panel can show
 //     the exact outcome instead of opening a dialog inside the game.
-#define WIN32_LEAN_AND_MEAN
-#define NOMINMAX
+// WIN32_LEAN_AND_MEAN and NOMINMAX come from the build script's /D flags;
+// redefining them here would trip C4005 under /WX.
 #include <Windows.h>
 #include <cstddef>
 #include <cstdint>
