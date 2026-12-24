@@ -41,6 +41,19 @@ def _valid(data):
     return data
 
 
+_LEGACY_KEYS = {"version", "unlocked", "fps_unlock", "fps_limit", "direct_launch"}
+
+
+def _read(data):
+    """Return (settings, was_legacy) for the current or pre-rename layout."""
+    if isinstance(data, dict) and set(data) == _LEGACY_KEYS:
+        migrated = {("activated" if key == "unlocked" else
+                     "framecap" if key == "fps_unlock" else key): value
+                    for key, value in data.items()}
+        return _valid(migrated), True
+    return _valid(data), False
+
+
 class Advanced:
     """Read and write .local/advanced.json.
 
@@ -54,12 +67,20 @@ class Advanced:
         self.warning = ""
         try:
             raw = self.path.read_bytes()
-            self.data = _valid(json.loads(raw.decode("utf-8-sig")))
+            self.data, legacy = _read(json.loads(raw.decode("utf-8-sig")))
         except FileNotFoundError:
             pass
         except (OSError, ValueError) as exc:
             self.warning = f"{exc} 高级设置已回到默认。"
             self.data = _empty()
+        else:
+            if legacy:
+                # Keep the user's previous choices and save them under the
+                # neutral names. A read-only file still works for this run.
+                try:
+                    self._commit()
+                except OSError as exc:
+                    self.warning = f"旧版高级设置已读取，但未能写回：{exc}"
 
     @property
     def activated(self):

@@ -66,6 +66,28 @@ class AdvancedStoreTests(unittest.TestCase):
         self.assertFalse(store.activated)
         self.assertFalse(store.framecap)
 
+    def test_legacy_file_is_migrated_without_losing_choices(self):
+        legacy = {"version": 1, "unlocked": True, "fps_unlock": True,
+                  "fps_limit": 150, "direct_launch": True}
+        self.path.write_text(json.dumps(legacy), encoding="utf-8")
+        store = Advanced(self.path)
+        self.assertEqual(store.warning, "")
+        self.assertTrue(store.activated and store.framecap and store.direct_launch)
+        self.assertEqual(store.fps_limit, 150)
+        saved = json.loads(self.path.read_text(encoding="utf-8"))
+        self.assertEqual(saved, {"version": 1, "activated": True, "framecap": True,
+                                 "fps_limit": 150, "direct_launch": True})
+        self.assertFalse(set(saved) & {"unlocked", "fps_unlock"})
+
+    def test_legacy_hand_edit_still_cannot_grant_the_feature(self):
+        self.path.write_text(json.dumps({
+            "version": 1, "unlocked": False, "fps_unlock": True,
+            "fps_limit": 120, "direct_launch": False}), encoding="utf-8")
+        store = Advanced(self.path)
+        self.assertFalse(store.activated or store.framecap)
+        self.assertTrue(store.warning)
+        self.assertEqual(json.loads(self.path.read_text(encoding="utf-8"))["unlocked"], False)
+
     def test_unknown_or_missing_keys_are_rejected(self):
         for payload in ({"version": 1, "activated": True},
                         {"version": 2, "activated": True, "framecap": False,
