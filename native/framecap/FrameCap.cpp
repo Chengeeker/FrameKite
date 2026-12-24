@@ -64,6 +64,10 @@ namespace {
     constexpr size_t PATTERN_SIZE = sizeof(PATTERN);
     constexpr size_t TAIL_SIZE = sizeof(TAIL);
     constexpr size_t MOVD_LENGTH = 8;  // prefix, 0F 6E, modrm, disp32
+    // Locating the reader can need a moment: the game maps its code section
+    // before filling it in. Roughly a minute of retries covers a cold start.
+    constexpr int MISS_LIMIT = 300;
+    constexpr DWORD RETRY_DELAY_MS = 200;
 
     void Publish(Status status) {
         if (g_shared) g_shared->status = static_cast<int32_t>(status);
@@ -158,15 +162,18 @@ namespace {
             }
         }
 
-        // The code section is only mapped once the game finishes loading it, so
-        // an early "no such section" is not final and is retried. A section
-        // that exists but does not contain the reader is final for this build.
-        Status located = Status::BadSection;
-        for (int attempt = 0; attempt < 300; attempt++) {
+        // Right after the game starts the code section is mapped but its bytes
+        // are only filled in later, so a miss this early says nothing about the
+        // build. Keep retrying for a bounded time instead of failing on the
+        // first scan; when the game is already running the first attempt finds
+        // the reader immediately.
+        Status located = Status::BadPattern;
+        for (int attempt = 0; attempt < MISS_LIMIT; attempt++) {
             located = LocateLimit();
             if (g_framerate) break;
-            if (located == Status::BadPattern) break;
-            Sleep(200);
+            // Both "section not ready" and "pattern not found yet" are retried:
+            // the game can expose the section before its contents are readable.
+            Sleep(RETRY_DELAY_MS);
         }
         if (!g_framerate) {
             Publish(located);
