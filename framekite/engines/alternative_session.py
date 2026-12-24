@@ -234,6 +234,12 @@ def _lossless(session,target):
                 now = time.monotonic()
                 for event in child.drain():
                     if event["type"]=="active":
+                        if active:
+                            # The engine re-announces its window on every
+                            # resize or focus change. Forwarding each repeat
+                            # made the panel rebuild its HUD in a tight loop,
+                            # which shows up as the NVIDIA overlay flickering.
+                            continue
                         active = True
                         deadline = None
                         if metrics:
@@ -241,6 +247,8 @@ def _lossless(session,target):
                         session.events.put(dict(event,type="alternative_active",name=name,hwnd=hwnd,
                                                 source_pid=pid,worker_pid=child.pid))
                     elif event["type"]=="paused":
+                        if not active:
+                            continue
                         active = False
                         session.events.put(dict(type="alternative_paused"))
                     elif event["type"]=="closed":

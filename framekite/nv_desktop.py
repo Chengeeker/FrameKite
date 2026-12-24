@@ -141,6 +141,17 @@ def hud_anchor(worker_pid):
         return anchor
 
 
+def topmost_below_nvidia():
+    """Return the window our HUD should sit behind, or None.
+
+    Placing the counter directly above NVIDIA's desktop overlay makes that
+    overlay re-render constantly, which the user sees as flicker. The overlay
+    is a transparent layered window, so a counter underneath it stays visible
+    while no longer competing for the top slot.
+    """
+    return desktop_anchor()
+
+
 def maintain(target, worker_pid):
     """Only lower the known output of our live child. Verify on the next tick."""
     hwnd, pid = target

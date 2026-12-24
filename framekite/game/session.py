@@ -213,6 +213,11 @@ class Session:
                 target = self._launch_directly()
             if not target and not self.cancel.is_set() and not win.stop_requested():
                 target = self._wait(pid)
+                # The game was already running: nothing above launched it, so
+                # the unlock was never applied. Do it here as well, or enabling
+                # the limit has no effect unless the panel starts the game.
+                if target and self.framecap and pid is None:
+                    self._apply_framecap(target[1])
             if not target or self.cancel.is_set():
                 return
             while not self.changes.empty():

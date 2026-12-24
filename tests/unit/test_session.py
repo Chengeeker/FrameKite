@@ -431,12 +431,19 @@ class SessionTests(unittest.TestCase):
         self.engine.run.assert_called_once()
 
     def test_external_direct_launch_attaches_when_game_already_running(self):
+        """Attaching to a running game must still apply the requested limit.
+
+        Only the launch paths used to unlock, so with the game already open the
+        limit silently did nothing and the game stayed on its own cap.
+        """
         self.set_job(dict(DEFAULTS, multiplier=6), direct_launch=True, framecap=120)
+        shared = self.activated()
         with patch("framekite.game.game_launch.launch_game_directly",
                    side_effect=session.game_launch.GameRunning("已在运行")), \
-             patch("framekite.frame_cap.inject") as inject:
-            self.work("device", "launching", "waiting", "starting", summary="测试完成")
-        inject.assert_not_called()
+             patch("framekite.frame_cap.inject", return_value=shared) as inject:
+            self.work("device", "launching", "waiting", "framecap_applied",
+                      "starting", summary="测试完成")
+        inject.assert_called_once_with(TARGET[1], 120)
         self.engine.run.assert_called_once()
 
     def test_fullscreen_launch_applies_framecap(self):

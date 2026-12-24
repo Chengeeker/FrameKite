@@ -169,6 +169,9 @@ class FrameRates:
         if len(points) < 2:
             points = list(stream)[-2:]
         n = len(points)-1
+        # A 1% tail needs enough samples to be meaningful. Below 100 frames the
+        # "worst 1%" is a single frame, which is noise rather than a
+        # measurement, so report nothing instead of a misleading number.
         if n < 100:
             return fps, None
         gaps = [b-a for a,b in zip(points,points[1:])]

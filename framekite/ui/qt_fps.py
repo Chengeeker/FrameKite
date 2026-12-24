@@ -11,6 +11,7 @@ from framekite import nv_desktop
 win.user.ClientToScreen.argtypes = (win.w.HWND,win.c.POINTER(win.w.POINT))
 win.user.SetWindowPos.argtypes = (win.w.HWND,win.w.HWND,win.c.c_int,win.c.c_int,
                                   win.c.c_int,win.c.c_int,win.w.UINT)
+HWND_TOPMOST = -1
 
 
 class FrameHud(QWidget):
@@ -75,7 +76,17 @@ class FrameHud(QWidget):
             # Topmost without activation or resize. Coordinate space is physical
             # pixels, including a negative desktop origin.
             anchor = nv_desktop.hud_anchor(worker_pid)
-            win.user.SetWindowPos(int(self.winId()), anchor or -1, x,y,0,0, 0x0010 | 0x0001)
+            if anchor:
+                win.user.SetWindowPos(int(self.winId()), anchor, x,y,0,0, 0x0010 | 0x0001)
+            else:
+                # No verified engine anchor exists, so do not force ourselves
+                # above every other topmost window. Sliding in behind NVIDIA's
+                # transparent desktop layer keeps the counter visible while no
+                # longer pushing that overlay down and back, which it renders
+                # as constant flicker.
+                below = nv_desktop.topmost_below_nvidia()
+                win.user.SetWindowPos(int(self.winId()), below or HWND_TOPMOST, x,y,0,0,
+                                      0x0010 | 0x0001)
             self.rect_cache = x,y
             self.update()
 
