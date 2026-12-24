@@ -118,6 +118,22 @@ class InjectionGuardTests(unittest.TestCase):
         self.assertEqual({k: int(v) for k, v in pairs.items() if k in expected}, expected)
         self.assertEqual(set(framecap.STATUS), set(expected.values()))
 
+    def test_stub_targets_the_genshin_73_reader(self):
+        """The signature must stay the one verified against Genshin 7.3.
+
+        The pre-7.3 "mov ecx, 60 ; call" pattern still matches bytes in 7.3 but
+        lands in metadata, so an accidental revert would look like a code change
+        while silently breaking the feature.
+        """
+        source = (Path(__file__).resolve().parents[2]
+                  / "native" / "framecap" / "FrameCap.cpp").read_text(encoding="utf-8")
+        self.assertIn("0x66, 0x0F, 0x6E, 0x0D", source, "movd xmm1, [rip+disp] prefix")
+        self.assertIn("0x0F, 0x57, 0xC0, 0x0F, 0x5B, 0xC9", source, "xorps / cvtdq2ps tail")
+        # The length of movd decides where the variable sits.
+        self.assertIn("MOVD_LENGTH = 8", source)
+        self.assertNotIn("0xB9, 0x3C, 0x00, 0x00, 0x00, 0xE8", source,
+                         "the pre-7.3 pattern must not be used again")
+
     def test_missing_stub_reports_a_clear_error(self):
         with patch.object(framecap, "STUB", Path("does-not-exist.dll")):
             with self.assertRaisesRegex(RuntimeError, "没有包含帧率上限组件"):

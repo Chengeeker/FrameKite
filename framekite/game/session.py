@@ -107,7 +107,7 @@ class Session:
             return
         self.events.put({"type": "framecap_applied", "fps": self.framecap})
 
-    def _await_cap_status(self, timeout=10.0):
+    def _await_cap_status(self, timeout=45.0):
         """Poll the stub's shared block until it leaves the starting state."""
         end = time.monotonic() + timeout
         while time.monotonic() < end:

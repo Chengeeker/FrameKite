@@ -2,26 +2,25 @@
 // Derived from 34736384/genshin-fps-unlock (MIT), UnlockerStub/dllmain.cpp.
 //
 // Loaded into YuanShen.exe by FrameKite only after the user unlocks the
-// advanced page and opts in. It finds the game's frame-limit variable through
-// the il2cpp code section and writes the requested value.
+// advanced page and opts in. It finds the game's frame-limit global and writes
+// the requested value.
 //
 // Compared with the upstream stub this build:
+//   * targets the Genshin 7.3 reader (movd xmm1, [rip+disp]) instead of the
+//     pre-7.3 "mov ecx, 60 ; call" pattern, which no longer resolves to code;
 //   * keeps only the frame-limit write. The mobile-UI hook upstream also
-//     installs is unrelated to frame rate, so the Zydis dependency it needs
-//     (11 MB of vendored source) is gone entirely;
-//   * bounds-checks every derived address, so an unrecognised game build
-//     reports a status instead of reading or writing outside the section;
+//     installs is unrelated to frame rate, so the Zydis dependency it needs is
+//     gone entirely;
+//   * validates every derived address, so an unrecognised build reports a
+//     status instead of reading or writing outside the module;
 //   * exposes the result through a shared-memory block, so the panel can show
 //     the exact outcome instead of opening a dialog inside the game.
-// WIN32_LEAN_AND_MEAN and NOMINMAX come from the build script's /D flags;
-// redefining them here would trip C4005 under /WX.
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
 #include <Windows.h>
-#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
-
-#pragma comment(lib, "kernel32.lib")
 
 namespace {
 
@@ -53,10 +52,18 @@ namespace {
     // narrowing conversion is needed at the call sites.
     constexpr DWORD SHARED_BYTES = static_cast<DWORD>(sizeof(Shared));
 
-    // The frame-limit setter starts with "mov ecx, 60 ; call". Locating that
-    // call and following the chain reaches the assignment of the limit.
-    constexpr uint8_t PATTERN[] = { 0xB9, 0x3C, 0x00, 0x00, 0x00, 0xE8 };
+    // Genshin 7.3 reads the frame cap with:
+    //   66 0F 6E 0D <disp32>   movd    xmm1, [rip+disp32]
+    //   0F 57 C0               xorps   xmm0, xmm0
+    //   0F 5B C9               cvtdq2ps xmm1, xmm1
+    // The disp32 is the only varying operand, so it is wildcarded. Both
+    // occurrences in the binary resolve to the same writable global, which is
+    // Unity's targetFrameRate.
+    constexpr uint8_t PATTERN[] = { 0x66, 0x0F, 0x6E, 0x0D };
+    constexpr uint8_t TAIL[] = { 0x0F, 0x57, 0xC0, 0x0F, 0x5B, 0xC9 };
     constexpr size_t PATTERN_SIZE = sizeof(PATTERN);
+    constexpr size_t TAIL_SIZE = sizeof(TAIL);
+    constexpr size_t MOVD_LENGTH = 8;  // prefix, 0F 6E, modrm, disp32
 
     void Publish(Status status) {
         if (g_shared) g_shared->status = static_cast<int32_t>(status);
@@ -65,12 +72,45 @@ namespace {
     bool WriteLimit(int32_t value) {
         if (!g_framerate || value < FPS_MIN || value > FPS_MAX) return false;
         DWORD old = 0;
-        if (!VirtualProtect(g_framerate, sizeof(*g_framerate), PAGE_READWRITE, &old)) return false;
+        if (!VirtualProtect(g_framerate, sizeof(*g_framerate), PAGE_READWRITE, &old)) {
+            return false;
+        }
         *g_framerate = value;
         VirtualProtect(g_framerate, sizeof(*g_framerate), old, &old);
-        FlushInstructionCache(GetCurrentProcess(), g_framerate, sizeof(*g_framerate));
         if (g_shared) g_shared->applied = value;
         return true;
+    }
+
+    // Locate the reader inside one executable section and return the global it
+    // dereferences, or null when this section does not contain it.
+    const int32_t* ScanSection(const uint8_t* code, size_t size, const uint8_t* base,
+                               size_t image_size) {
+        if (!code || size < PATTERN_SIZE + TAIL_SIZE + 8) return nullptr;
+        for (size_t offset = 0; offset + PATTERN_SIZE + TAIL_SIZE + 4 <= size; offset++) {
+            if (std::memcmp(code + offset, PATTERN, PATTERN_SIZE) != 0) continue;
+            // Requiring the following xorps/cvtdq2ps rejects a stray prefix that
+            // merely happens to precede unrelated code.
+            if (std::memcmp(code + offset + MOVD_LENGTH, TAIL, TAIL_SIZE) != 0) continue;
+
+            const auto disp = *reinterpret_cast<const int32_t*>(code + offset + 4);
+            const uint8_t* where = code + offset + MOVD_LENGTH
+                                   + static_cast<ptrdiff_t>(disp);
+            if (where < base || where + sizeof(int32_t) > base + image_size) continue;
+
+            MEMORY_BASIC_INFORMATION info{};
+            if (!VirtualQuery(where, &info, sizeof(info))) continue;
+            if (info.State != MEM_COMMIT) continue;
+            if (info.Protect != PAGE_READWRITE && info.Protect != PAGE_WRITECOPY) continue;
+            if (info.Type != MEM_IMAGE) continue;
+
+            // The cap is a small count once the engine initialises it. Zero is
+            // accepted so an early call still records the address; the caller
+            // rewrites the value immediately afterwards.
+            const auto current = *reinterpret_cast<const int32_t*>(where);
+            if (current < 0 || current > 1000) continue;
+            return reinterpret_cast<const int32_t*>(where);
+        }
+        return nullptr;
     }
 
     Status LocateLimit() {
@@ -85,104 +125,22 @@ namespace {
 
         const auto image_size = static_cast<size_t>(nt->OptionalHeader.SizeOfImage);
         const auto section = IMAGE_FIRST_SECTION(nt);
-        const uint8_t* code = nullptr;
-        size_t size = 0;
-        for (WORD i = 0; i < nt->FileHeader.NumberOfSections; i++) {
-            // Section names are not guaranteed to be NUL-terminated, so compare
-            // exactly six bytes rather than scanning for a terminator.
-            if (std::memcmp(section[i].Name, "il2cpp", 6) != 0) continue;
-            const auto* start = base + static_cast<size_t>(section[i].VirtualAddress);
-            const size_t extent = section[i].Misc.VirtualSize;
-            if (extent) {
-                code = start;
-                size = extent;
-                break;
+        for (WORD index = 0; index < nt->FileHeader.NumberOfSections; index++) {
+            const auto& entry = section[index];
+            if ((entry.Characteristics & IMAGE_SCN_MEM_EXECUTE) == 0) continue;
+            const auto* code = base + static_cast<size_t>(entry.VirtualAddress);
+            const auto found = ScanSection(code, entry.Misc.VirtualSize, base, image_size);
+            if (found) {
+                g_framerate = const_cast<int32_t*>(found);
+                return Status::Ready;
             }
-        }
-        if (!code || size < PATTERN_SIZE) return Status::BadSection;
-
-        for (size_t offset = 0; offset + PATTERN_SIZE + 8 < size; offset++) {
-            if (std::memcmp(code + offset, PATTERN, PATTERN_SIZE) != 0) continue;
-
-            // The call must land on a JMP; that is the thunk for the setter.
-            auto rip = code + offset + 5;
-            if (rip + 5 > code + size) continue;
-            const auto disp = *reinterpret_cast<const int32_t*>(rip + 1);
-            const auto dest = rip + disp + 5;
-            if (dest < code || dest + 1 > code + size || *dest != 0xE9) continue;
-
-            // Continue from the call target, not from just after the call:
-            // the setter body begins at the destination of that E8.
-            rip = dest;
-
-            // Follow the thunk chain to the real body.
-            int hops = 0;
-            while (hops++ < 8 && rip + 5 <= code + size &&
-                   (rip[0] == 0xE8 || rip[0] == 0xE9)) {
-                const auto rel = *reinterpret_cast<const int32_t*>(rip + 1);
-                const auto next = rip + rel + 5;
-                if (next <= rip || next >= code + size) break;
-                rip = next;
-            }
-            // The store need not be the first instruction of the body, so scan
-            // a bounded window for a RIP-relative write:
-            //   48 89 05 xx xx xx xx          (7 bytes, disp32 at +3, next at +7)
-            //   48 C7 05 xx xx xx xx imm32    (11 bytes, disp32 at +3, next at +11)
-            const uint8_t* where = nullptr;
-            // Guard the subtraction: rip is known to be inside the section, but
-            // a malformed chain could put it at the very end.
-            if (rip < code || rip >= code + size) continue;
-            const size_t remaining = static_cast<size_t>(code + size - rip);
-            const size_t window = std::min<size_t>(0x400, remaining);
-            for (size_t step = 0; step + 7 <= window; step++) {
-                const auto* at = rip + step;
-                // Only consider instruction starts: the preceding byte must not
-                // be part of a longer encoding we are stepping through, so look
-                // for the exact operand form and validate the target after.
-                if (at[0] != 0x48 || at[2] != 0x05) continue;
-                size_t insn_len = 0;
-                if (at[1] == 0x89) {
-                    insn_len = 7;
-                } else if (at[1] == 0xC7 && step + 11 <= window) {
-                    insn_len = 11;
-                } else {
-                    continue;
-                }
-                const auto disp32 = *reinterpret_cast<const int32_t*>(at + 3);
-                const auto* dest_addr =
-                    at + static_cast<ptrdiff_t>(disp32) + static_cast<ptrdiff_t>(insn_len);
-                if (dest_addr < base || dest_addr + sizeof(int32_t) > base + image_size) continue;
-                // Being inside the image does not mean it is mapped: confirm
-                // the page is committed and readable before dereferencing it.
-                MEMORY_BASIC_INFORMATION probe{};
-                if (!VirtualQuery(dest_addr, &probe, sizeof(probe))) continue;
-                if (probe.State != MEM_COMMIT) continue;
-                if (probe.Protect & (PAGE_NOACCESS | PAGE_GUARD)) continue;
-                // A frame limit is a small positive count; reject obvious noise.
-                const auto current = *reinterpret_cast<const int32_t*>(dest_addr);
-                if (current < 1 || current > 1000) continue;
-                where = dest_addr;
-                break;
-            }
-            if (!where) continue;
-            auto variable = const_cast<int32_t*>(
-                reinterpret_cast<const int32_t*>(where));
-
-            MEMORY_BASIC_INFORMATION info{};
-            if (!VirtualQuery(variable, &info, sizeof(info))) continue;
-            if (info.Protect != PAGE_READWRITE && info.Protect != PAGE_WRITECOPY) continue;
-            if (info.Type != MEM_IMAGE) continue;
-            if (info.State != MEM_COMMIT) continue;
-
-            g_framerate = variable;
-            return Status::Ready;
         }
         return Status::BadPattern;
     }
 
     DWORD WINAPI Worker(void*) {
         // Pin the module from the worker, never from DllMain: the loader lock is
-        // already held there, and pinning makes the later unload a no-op so the
+        // already held there, and pinning makes a later unload a no-op so the
         // loop below can never be interrupted mid-write.
         HMODULE pinned = nullptr;
         GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
@@ -200,9 +158,9 @@ namespace {
             }
         }
 
-        // The il2cpp section is only mapped once the game finishes loading it.
-        // A matching pattern whose variable cannot be validated is final for
-        // this game build, so stop instead of retrying for a minute.
+        // The code section is only mapped once the game finishes loading it, so
+        // an early "no such section" is not final and is retried. A section
+        // that exists but does not contain the reader is final for this build.
         Status located = Status::BadSection;
         for (int attempt = 0; attempt < 300; attempt++) {
             located = LocateLimit();
