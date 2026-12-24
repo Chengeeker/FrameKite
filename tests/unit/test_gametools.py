@@ -149,7 +149,8 @@ class InjectionTests(unittest.TestCase):
 
     def test_frame_cap_inject_still_uses_the_frame_cap_module(self):
         shared = Mock()
-        with patch.object(frame_cap, "Shared") as shared_cls, patch.object(frame_cap, "load") as load:
+        with patch.object(frame_cap, "Shared") as shared_cls, patch.object(frame_cap, "load") as load, \
+             patch.object(frame_cap, "available", return_value=True):
             shared_cls.return_value.open.return_value = shared
             result = frame_cap.inject(1234, 120)
         self.assertIs(result, shared)
