@@ -63,6 +63,10 @@ def _check_window(session, target, *, timeout=15.0, allow_covered=False):
                 return False
             if win.foreground_game(engine.GAME)==target:
                 break
+            # Raise the window rather than only waiting for the user to do it:
+            # clicking our own button always leaves something else in front.
+            if win.owner(hwnd)==pid:
+                win.activate(hwnd,pid)
             session.cancel.wait(.05)
         if win.foreground_game(engine.GAME)!=target:
             raise RuntimeError("请把原神切到最前面，再点连接。")
