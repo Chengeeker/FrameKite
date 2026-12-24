@@ -63,3 +63,29 @@ class HudReorderTests(unittest.TestCase):
             self.place(values=(fps, fps, fps, fps))
         self.assertEqual(len(self.calls), before)
         self.assertEqual(self.hud.values, ("140", "140", "140", "140"))
+
+    def test_losing_the_foreground_does_not_hide_the_window(self):
+        """Hiding and re-showing re-sorts the topmost band on every poll.
+
+        NVIDIA's overlay repaints each time that happens, which the user sees as
+        constant flicker while the game is not in front (for example Alt+Z).
+        The counter must stay mapped and simply draw nothing.
+        """
+        self.place()
+        shown = len(self.calls)
+        with patch.object(win.user, "GetForegroundWindow", return_value=999):
+            for _ in range(20):
+                self.place()
+        self.assertTrue(self.hud.isVisible(), "the window must stay mapped")
+        self.assertTrue(self.hud.blank, "it must draw nothing while unfocused")
+        self.assertEqual(len(self.calls), shown, "no further reordering")
+
+    def test_returning_to_the_game_does_not_reorder_again(self):
+        self.place()
+        shown = len(self.calls)
+        with patch.object(win.user, "GetForegroundWindow", return_value=999):
+            self.place()
+        self.place()
+        self.assertFalse(self.hud.blank)
+        self.assertEqual(len(self.calls), shown,
+                         "the counter did not move, so SetWindowPos must not run")

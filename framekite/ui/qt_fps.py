@@ -30,6 +30,9 @@ class FrameHud(QWidget):
         self.rect_cache = None
         self.notice_until = 0.
         self.notice = ""
+        # True while there is nothing to show. The window stays mapped so its
+        # position in the topmost band never changes.
+        self.blank = True
 
     def marked(self, text="已标记"):
         self.notice = text
@@ -37,14 +40,26 @@ class FrameHud(QWidget):
         self.update()
 
     def position(self, target, corner, enabled, values, source="capture", *, scaled=False, worker_pid=None):
-        if not enabled or not target or not values or win.user.GetForegroundWindow()!=target[0]:
-            self.hide()
+        # Never show/hide the window on a timer. Every ShowWindow and HideWindow
+        # re-sorts the topmost band, and NVIDIA's overlay repaints each time,
+        # which the user sees as constant flicker. The window is created once
+        # and only its content is drawn or skipped, so its place in the band
+        # never changes while the counter is running.
+        visible = bool(enabled and target and values
+                       and win.user.GetForegroundWindow()==target[0])
+        if not visible:
+            if self.blank is False:
+                self.blank = True
+                self.update()
             return
+        self.blank = False
         hwnd,pid = target
         size = win.window_geometry(hwnd,pid)
         point = win.w.POINT(0,0)
         if not size or not win.user.ClientToScreen(hwnd,win.c.byref(point)):
-            self.hide()
+            if self.blank is False:
+                self.blank = True
+                self.update()
             return
         text = tuple("—" if n is None else str(round(n)) for n in values)
         caption = BASE_LABELS.get(source, "实帧")
@@ -54,7 +69,6 @@ class FrameHud(QWidget):
             self.update()
         if not self.isVisible():
             self.show()
-            self.rect_cache = None
         dpr = self.devicePixelRatioF()
         gap = round(14*dpr)
         origin, area = (point.x, point.y), (size.client_w,size.client_h)
@@ -64,7 +78,9 @@ class FrameHud(QWidget):
             try:
                 origin, area = win.bounds(hwnd, None, True)
             except RuntimeError:
-                self.hide()
+                if self.blank is False:
+                    self.blank = True
+                    self.update()
                 return
         x = origin[0] + (area[0]-round(self.width()*dpr)-gap if corner&1 else gap)
         y = origin[1] + (area[1]-round(self.height()*dpr)-gap if corner&2 else gap)
@@ -91,6 +107,8 @@ class FrameHud(QWidget):
             self.update()
 
     def paintEvent(self, event):
+        if self.blank:
+            return
         right = Qt.AlignRight | Qt.AlignVCenter
         with QPainter(self) as p:
             p.setRenderHint(QPainter.Antialiasing)
