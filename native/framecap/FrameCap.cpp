@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Derived from 34736384/genshin-fps-unlock (MIT), UnlockerStub/dllmain.cpp.
+// Derived from 34736384/genshin-framecap (MIT), UnlockerStub/dllmain.cpp.
 //
 // Loaded into YuanShen.exe by FrameKite only after the user unlocks the
 // advanced page and opts in. It finds the game's frame-limit global and writes

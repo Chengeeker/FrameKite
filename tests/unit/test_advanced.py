@@ -8,7 +8,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from framekite import advanced, framecap
+from framekite import advanced, frame_cap
 from framekite.advanced import ADVANCED_TAPS, FPS_DEFAULT, FPS_MAX, FPS_MIN, Advanced
 
 
@@ -27,11 +27,11 @@ class AdvancedStoreTests(unittest.TestCase):
 
     def test_unlock_persists_for_later_sessions(self):
         Advanced(self.path).unlock()
-        self.assertTrue(Advanced(self.path).unlocked)
+        self.assertTrue(Advanced(self.path).activated)
 
     def test_framecap_requires_the_unlock(self):
         store = Advanced(self.path)
-        with self.assertRaisesRegex(ValueError, "解锁"):
+        with self.assertRaisesRegex(ValueError, "启用"):
             store.set_framecap(True)
         self.assertFalse(store.framecap)
 
@@ -73,7 +73,7 @@ class AdvancedStoreTests(unittest.TestCase):
                         {"version": 1, "activated": True, "framecap": False,
                          "fps_limit": 120, "direct_launch": False, "extra": 1}):
             self.path.write_text(json.dumps(payload), encoding="utf-8")
-            self.assertFalse(Advanced(self.path).unlocked)
+            self.assertFalse(Advanced(self.path).activated)
 
     def test_tap_count_is_seven(self):
         self.assertEqual(ADVANCED_TAPS, 7)
@@ -81,7 +81,7 @@ class AdvancedStoreTests(unittest.TestCase):
 
 class SharedMemoryTests(unittest.TestCase):
     def test_request_round_trips_through_the_block(self):
-        with framecap.Shared() as shared:
+        with frame_cap.Shared() as shared:
             shared.request(144)
             status, requested, applied = shared._read()
             self.assertEqual(status, 0)
@@ -89,19 +89,19 @@ class SharedMemoryTests(unittest.TestCase):
             self.assertEqual(applied, 0)
 
     def test_request_rejects_out_of_range(self):
-        with framecap.Shared() as shared:
+        with frame_cap.Shared() as shared:
             for bad in (FPS_MIN - 1, FPS_MAX + 1, 0):
                 with self.assertRaises(ValueError):
                     shared.request(bad)
 
     def test_describe_maps_every_known_status(self):
-        with framecap.Shared() as shared:
-            for code in framecap.STATUS:
+        with frame_cap.Shared() as shared:
+            for code in frame_cap.STATUS:
                 ctypes.memmove(shared.view, code.to_bytes(4, "little", signed=True), 4)
-                self.assertEqual(shared.describe(), framecap.STATUS[code])
+                self.assertEqual(shared.describe(), frame_cap.STATUS[code])
 
     def test_close_is_idempotent(self):
-        shared = framecap.Shared().open()
+        shared = frame_cap.Shared().open()
         shared.close()
         shared.close()
         self.assertIsNone(shared.view)
@@ -116,7 +116,7 @@ class InjectionGuardTests(unittest.TestCase):
         expected = {"Idle": 0, "Ready": 1, "BadSection": 2, "BadPattern": 3,
                     "BadVariable": 4, "BadWrite": 5}
         self.assertEqual({k: int(v) for k, v in pairs.items() if k in expected}, expected)
-        self.assertEqual(set(framecap.STATUS), set(expected.values()))
+        self.assertEqual(set(frame_cap.STATUS), set(expected.values()))
 
     def test_stub_targets_the_genshin_73_reader(self):
         """The signature must stay the one verified against Genshin 7.3.
@@ -135,21 +135,21 @@ class InjectionGuardTests(unittest.TestCase):
                          "the pre-7.3 pattern must not be used again")
 
     def test_missing_stub_reports_a_clear_error(self):
-        with patch.object(framecap, "STUB", Path("does-not-exist.dll")):
-            with self.assertRaisesRegex(RuntimeError, "没有包含帧率上限组件"):
-                framecap.inject(1, 120)
+        with patch.object(frame_cap, "STUB", Path("does-not-exist.dll")):
+            with self.assertRaisesRegex(RuntimeError, "没有包含帧率组件"):
+                frame_cap.inject(1, 120)
 
     def test_invalid_pid_or_limit_is_refused_before_any_handle(self):
-        with patch.object(framecap, "STUB", Path(__file__)):
+        with patch.object(frame_cap, "STUB", Path(__file__)):
             for pid in (0, -1, "1234", None):
                 with self.assertRaises(ValueError):
-                    framecap.inject(pid, 120)
+                    frame_cap.inject(pid, 120)
             for fps in (0, FPS_MIN - 1, FPS_MAX + 1):
                 with self.assertRaises(ValueError):
-                    framecap.inject(1234, fps)
+                    frame_cap.inject(1234, fps)
 
     def test_process_open_failure_closes_the_block(self):
-        with patch.object(framecap, "STUB", Path(__file__)), \
-             patch.object(framecap.kernel, "OpenProcess", return_value=None):
+        with patch.object(frame_cap, "STUB", Path(__file__)), \
+             patch.object(frame_cap.kernel, "OpenProcess", return_value=None):
             with self.assertRaisesRegex(RuntimeError, "无法打开游戏进程"):
-                framecap.inject(1234, 120)
+                frame_cap.inject(1234, 120)

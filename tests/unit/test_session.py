@@ -44,7 +44,7 @@ class SessionTests(unittest.TestCase):
         self.job.cancel.wait = Mock(return_value=False)
 
     @staticmethod
-    def activated(status=1):
+    def shared_block(status=1):
         """A shared block that reports the stub found and wrote the limit."""
         shared = Mock()
         shared.status = status
@@ -420,7 +420,7 @@ class SessionTests(unittest.TestCase):
     def test_external_direct_launch_starts_game_unlocks_fps_and_runs_engine(self):
         self.set_job(dict(DEFAULTS, multiplier=6), direct_launch=True, framecap=120)
         direct_client = Mock(pid=TARGET[1])
-        shared = self.activated()
+        shared = self.shared_block()
         with patch("framekite.game.game_launch.launch_game_directly", return_value=direct_client) as direct, \
              patch("framekite.frame_cap.inject", return_value=shared) as inject:
             self.work("device", "launching", "launched", "waiting", "framecap_applied",
@@ -437,7 +437,7 @@ class SessionTests(unittest.TestCase):
         limit silently did nothing and the game stayed on its own cap.
         """
         self.set_job(dict(DEFAULTS, multiplier=6), direct_launch=True, framecap=120)
-        shared = self.activated()
+        shared = self.shared_block()
         with patch("framekite.game.game_launch.launch_game_directly",
                    side_effect=session.game_launch.GameRunning("已在运行")), \
              patch("framekite.frame_cap.inject", return_value=shared) as inject:
@@ -449,7 +449,7 @@ class SessionTests(unittest.TestCase):
     def test_fullscreen_launch_applies_framecap(self):
         self.set_job(dict(DEFAULTS, multiplier=6), launch_size=(2560, 1440),
         fullscreen=True, framecap=144)
-        shared = self.activated()
+        shared = self.shared_block()
         with patch("framekite.game.game_launch.matches_fullscreen", return_value=True), \
              patch("framekite.frame_cap.inject", return_value=shared) as inject:
             self.work("device", "waiting", "framecap_applied", "starting", summary="测试完成")
@@ -460,7 +460,7 @@ class SessionTests(unittest.TestCase):
     def test_driver_launch_applies_framecap_while_running(self):
         self.set_job(dict(DEFAULTS, multiplier=2), framecap=120)
         self.client.poll.side_effect = [None, None, 0]
-        shared = self.activated()
+        shared = self.shared_block()
         with patch("framekite.frame_cap.inject", return_value=shared) as inject:
             self.work("device", "driver_preparing", "driver_started", "framecap_applied",
                       summary="原神已退出，驱动配置已还原。")
@@ -483,7 +483,7 @@ class SessionTests(unittest.TestCase):
         self.set_job(dict(DEFAULTS, multiplier=6), direct_launch=True, framecap=120)
         direct_client = Mock(pid=TARGET[1])
         # 3 = pattern mismatch, the expected outcome on an unsupported build.
-        shared = self.activated(status=3)
+        shared = self.shared_block(status=3)
         with patch("framekite.game.game_launch.launch_game_directly", return_value=direct_client), \
              patch("framekite.frame_cap.inject", return_value=shared):
             self.work("device", "launching", "launched", "waiting", "framecap_failed",
@@ -497,7 +497,7 @@ class SessionTests(unittest.TestCase):
         """A stub that never reports must not be called a success."""
         self.set_job(dict(DEFAULTS, multiplier=6), direct_launch=True, framecap=120)
         direct_client = Mock(pid=TARGET[1])
-        shared = self.activated(status=0)
+        shared = self.shared_block(status=0)
         with patch("framekite.game.game_launch.launch_game_directly", return_value=direct_client), \
              patch("framekite.frame_cap.inject", return_value=shared), \
              patch.object(session.Session, "_await_cap_status", return_value=0):

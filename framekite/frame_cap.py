@@ -1,7 +1,7 @@
-"""Load the optional FPS-unlock stub into a running game process.
+"""Load the optional frame-rate helper into a running game process.
 
-Nothing here runs unless the user unlocked the advanced page and enabled the
-option. The module never scans for the game by name: the caller passes the
+Nothing here runs unless the user enabled the advanced page and turned the
+option on. The module never scans for the game by name: the caller passes the
 verified pid it already owns, so a stale or foreign process cannot be targeted.
 """
 import ctypes
@@ -137,7 +137,7 @@ def inject(pid, fps):
     it and must close it. Raises RuntimeError when the loader cannot start.
     """
     if not available():
-        raise RuntimeError("本次构建没有包含帧率上限组件，请使用带 native 构建的版本。")
+        raise RuntimeError("本次构建没有包含帧率组件，请使用带 native 构建的版本。")
     if type(pid) is not int or pid <= 0:
         raise ValueError("目标进程无效。")
     if not (FPS_MIN <= fps <= FPS_MAX):

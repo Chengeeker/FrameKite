@@ -36,7 +36,7 @@ jobs:
       - name: Build the windowed launcher with the static CRT
         shell: cmd
         run: call scripts\portable\launcher.cmd
-      - name: Build the optional FPS-unlock stub
+      - name: Build the optional frame-rate helper
         shell: cmd
         run: call scripts\build_frame_cap.cmd
       - name: Package binaries and matching sources

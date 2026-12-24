@@ -91,12 +91,12 @@ def check(w, path):
     # The panel reads the real store, so force the locked state explicitly
     # rather than depending on what this machine happens to have unlocked.
     with patch.object(w,"_advanced",
-                      return_value=SimpleNamespace(unlocked=False,direct_launch=False,
+                      return_value=SimpleNamespace(activated=False,direct_launch=False,
                                                    framecap=False,fps_limit=120)):
         support.aboutToShow.emit()
         assert all(a.text() != "高级功能" for a in support.actions() if a.isVisible())
     with patch.object(w,"_advanced",
-                      return_value=SimpleNamespace(unlocked=True,direct_launch=False,
+                      return_value=SimpleNamespace(activated=True,direct_launch=False,
                                                    framecap=False,fps_limit=120)):
         support.aboutToShow.emit()
         advanced_entry = [a for a in support.actions() if a.text() == "高级功能"]

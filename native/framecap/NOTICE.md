@@ -1,8 +1,8 @@
-# FrameCap stub attribution
+# FrameCap attribution
 
-`native/framecap/FrameCap.cpp` is derived from
+`native/framecap/FrameCap.cpp` is derived from the MIT-licensed stub in
 [34736384/genshin-fps-unlock](https://github.com/34736384/genshin-fps-unlock),
-`UnlockerStub/dllmain.cpp`, which is released under the MIT License:
+which is released under the MIT License:
 
 ```
 MIT License
@@ -42,5 +42,5 @@ SOFTWARE.
 
 The upstream README states that modifying game memory with an unauthorized
 third-party application violates the game's terms of service. FrameKite keeps
-the feature behind an unlock that is off by default and asks for confirmation
-before it is enabled.
+the feature off by default, behind an advanced page that has to be enabled
+explicitly, and asks for confirmation before it turns on.
