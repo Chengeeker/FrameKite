@@ -386,6 +386,60 @@ class SessionTests(unittest.TestCase):
         self.work("device", "starting", error="BrokenPipeError")
         self.win.foreground_game.assert_not_called()
 
+    def test_external_direct_launch_starts_game_unlocks_fps_and_runs_engine(self):
+        self.set_job(dict(DEFAULTS, multiplier=6), direct_launch=True, framecap=120)
+        direct_client = Mock(pid=TARGET[1])
+        shared = Mock()
+        with patch("framekite.game.game_launch.launch_game_directly", return_value=direct_client) as direct, \
+             patch("framekite.frame_cap.inject", return_value=shared) as inject:
+            self.work("device", "launching", "launched", "waiting", "framecap_applied",
+                      "starting", summary="测试完成")
+        direct.assert_called_once_with()
+        inject.assert_called_once_with(TARGET[1], 120)
+        shared.close.assert_called_once_with()
+        self.engine.run.assert_called_once()
+
+    def test_external_direct_launch_attaches_when_game_already_running(self):
+        self.set_job(dict(DEFAULTS, multiplier=6), direct_launch=True, framecap=120)
+        with patch("framekite.game.game_launch.launch_game_directly",
+                   side_effect=session.game_launch.GameRunning("已在运行")), \
+             patch("framekite.frame_cap.inject") as inject:
+            self.work("device", "launching", "waiting", "starting", summary="测试完成")
+        inject.assert_not_called()
+        self.engine.run.assert_called_once()
+
+    def test_fullscreen_launch_applies_framecap(self):
+        self.set_job(dict(DEFAULTS, multiplier=6), launch_size=(2560, 1440),
+                     fullscreen=True, framecap=144)
+        shared = Mock()
+        with patch("framekite.game.game_launch.matches_fullscreen", return_value=True), \
+             patch("framekite.frame_cap.inject", return_value=shared) as inject:
+            self.work("device", "waiting", "framecap_applied", "starting", summary="测试完成")
+        inject.assert_called_once_with(TARGET[1], 144)
+        shared.close.assert_called_once_with()
+        self.engine.run.assert_called_once()
+
+    def test_driver_launch_applies_framecap_while_running(self):
+        self.set_job(dict(DEFAULTS, multiplier=2), framecap=120)
+        self.client.poll.side_effect = [None, None, 0]
+        shared = Mock()
+        with patch("framekite.frame_cap.inject", return_value=shared) as inject:
+            self.work("device", "driver_preparing", "driver_started", "framecap_applied",
+                      summary="原神已退出，驱动配置已还原。")
+        inject.assert_called_once_with(TARGET[1], 120)
+        shared.close.assert_called_once_with()
+
+    def test_direct_launch_cancel_during_wait_does_not_retry_wait_or_unlock(self):
+        self.set_job(dict(DEFAULTS, multiplier=6), direct_launch=True, framecap=120)
+        direct_client = Mock(pid=TARGET[1])
+        self.job.cancel.wait.side_effect = lambda delay: self.job.cancel.set()
+        with patch("framekite.game.game_launch.launch_game_directly", return_value=direct_client), \
+             patch("framekite.frame_cap.inject") as inject:
+            self.work("device", "launching", "launched", "waiting")
+        self.assertEqual(self.win.foreground_game.call_count, 1)
+        inject.assert_not_called()
+        self.engine.run.assert_not_called()
+
 
 if __name__ == "__main__":
     unittest.main()

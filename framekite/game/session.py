@@ -60,7 +60,10 @@ class Session:
     def _launch_directly(self):
         """Start YuanShen.exe itself and wait for its window, then unlock fps."""
         self.events.put({"type": "launching"})
-        client = game_launch.launch_game_directly()
+        try:
+            client = game_launch.launch_game_directly()
+        except game_launch.GameRunning:
+            return None
         self.events.put({"type": "launched", "pid": client.pid})
         target = self._wait(pid=client.pid)
         if target and self.framecap:
@@ -93,6 +96,8 @@ class Session:
         client = game_launch.launch_driver_game(fullscreen=self.fullscreen,prepare=prepare)
         preference.started(client.pid)
         self.events.put({"type":"driver_started","pid":client.pid,"changed":bool(preference.data)})
+        if self.framecap and client.poll() is None:
+            self._apply_framecap(client.pid)
         while client.poll() is None:
             if self.cancel.wait(.25) or win.stop_requested():
                 return "驱动会话已停止。请重启游戏后再使用外置补帧。"
@@ -130,7 +135,8 @@ class Session:
                 target = self.test_target
                 if not target and self.direct_launch:
                     target = self._launch_directly()
-                target = target or self._wait()
+                if not target and not self.cancel.is_set() and not win.stop_requested():
+                    target = self._wait()
                 if target and not self.cancel.is_set():
                     if not self.changes.empty():
                         raise RuntimeError("独立引擎设置已变化，请重新连接。")
@@ -146,7 +152,8 @@ class Session:
                 summary = self._drive(preference)
                 return
             pid = None
-            if self.fullscreen:
+            target = self.test_target
+            if not target and self.fullscreen:
                 engine.ensure_engine_available()
                 if self.cancel.is_set() or win.stop_requested():
                     return
@@ -158,7 +165,13 @@ class Session:
                 if type(pid) is not int or pid <= 0:
                     raise RuntimeError("无法确认刚启动的原神进程，未连接帧生成。")
                 preference.started(pid)
-            target = self.test_target or self._wait(pid)
+                target = self._wait(pid)
+                if target and self.framecap:
+                    self._apply_framecap(target[1])
+            elif not target and self.direct_launch:
+                target = self._launch_directly()
+            if not target and not self.cancel.is_set() and not win.stop_requested():
+                target = self._wait(pid)
             if not target or self.cancel.is_set():
                 return
             while not self.changes.empty():
