@@ -30,7 +30,7 @@ def _cancelled(session):
     return session.cancel.is_set() or win.stop_requested()
 
 
-def _check_window(session, target, *, timeout=15.0):
+def _check_window(session, target, *, timeout=15.0, allow_covered=False):
     hwnd,pid = target
     if session.demo:
         if pid!=os.getpid():
@@ -51,7 +51,7 @@ def _check_window(session, target, *, timeout=15.0):
         # A visible game owned by another window is a real mismatch and should
         # report immediately rather than stall for the whole grace period.
         geom_now = win.window_geometry(hwnd,pid)
-        if geom_now is not None and win.user.GetForegroundWindow()!=hwnd:
+        if not allow_covered and geom_now is not None and win.user.GetForegroundWindow()!=hwnd:
             raise RuntimeError("原神被其他窗口挡住了。请把它切到最前面，再点连接。")
         end = time.monotonic()+timeout
         # Tell the panel why nothing has started yet instead of leaving the
@@ -170,7 +170,19 @@ def _lossless(session,target):
         smooth_motion.check_external(pid)
     options = ls.options(s,session.refresh)
     name = "LSFG 4" if options.fg else ls.SCALERS[options.scaler]
-    with ls.start(target,options) as child:
+    child = None
+    for attempt in range(2):
+        try:
+            child = ls.start(target,options)
+            break
+        except RuntimeError as exc:
+            if "不在前台" not in str(exc) or attempt or _cancelled(session):
+                raise
+            # Launching the game or verifying LS files can briefly lose focus;
+            # wait for the game window to come back before aborting.
+            if not _check_window(session,target,timeout=15.0,allow_covered=True):
+                return ""
+    with child:
         active = False
         metrics = None
         next_sample = 0

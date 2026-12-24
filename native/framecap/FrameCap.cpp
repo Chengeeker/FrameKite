@@ -82,6 +82,7 @@ namespace {
             base + static_cast<size_t>(dos->e_lfanew));
         if (nt->Signature != IMAGE_NT_SIGNATURE) return Status::BadSection;
 
+        const auto image_size = static_cast<size_t>(nt->OptionalHeader.SizeOfImage);
         const auto section = IMAGE_FIRST_SECTION(nt);
         const uint8_t* code = nullptr;
         size_t size = 0;
@@ -118,13 +119,22 @@ namespace {
                 if (next <= rip || next >= code + size) break;
                 rip = next;
             }
-            // The setter stores through a RIP-relative operand: "48 89 05 xx xx xx xx"
-            // or "48 C7 05 ...". Require the full instruction to fit the section.
+            // The setter stores through a RIP-relative operand:
+            //   48 89 05 xx xx xx xx          (7 bytes, disp32 at +3, next at +7)
+            //   48 C7 05 xx xx xx xx imm32    (11 bytes, disp32 at +3, next at +11)
             if (rip + 7 > code + size) continue;
-            if (rip[0] != 0x48) continue;
-            const auto target = *reinterpret_cast<const int32_t*>(rip + 2);
-            const auto where = rip + target + 6;
-            if (where < code || where + sizeof(int32_t) > code + size) continue;
+            if (rip[0] != 0x48 || rip[2] != 0x05) continue;
+            size_t insn_len = 0;
+            if (rip[1] == 0x89) {
+                insn_len = 7;
+            } else if (rip[1] == 0xC7 && rip + 11 <= code + size) {
+                insn_len = 11;
+            } else {
+                continue;
+            }
+            const auto target = *reinterpret_cast<const int32_t*>(rip + 3);
+            const auto where = rip + static_cast<ptrdiff_t>(target) + static_cast<ptrdiff_t>(insn_len);
+            if (where < base || where + sizeof(int32_t) > base + image_size) continue;
             auto variable = const_cast<int32_t*>(
                 reinterpret_cast<const int32_t*>(where));
 
