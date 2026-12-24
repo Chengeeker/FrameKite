@@ -16,7 +16,7 @@ PACING_NAMES = {STEADY_PACING:"稳帧优先", RESPONSIVE_PACING:"响应优先", 
 EXTERNAL, AUTO, DRIVER, LOSSLESS = range(4)
 LANCZOS, FSR1, ANIME4K, TEXT_SMOOTH = 1, 2, 3, 4
 SCALERS = {LANCZOS:"Lanczos", FSR1:"FSR 1.0", ANIME4K:"Anime4K", TEXT_SMOOTH:"文字平滑"}
-MAGPIE_SCALERS = {1:"CuNNy", 2:"FSRCNNX", 3:"NIS"}
+MAGPIE_SCALERS = {1:"CuNNy", 2:"FSRCNNX", 3:"NIS", 4:"DLSS SR", 5:"FSR 4", 6:"FSR 3", 7:"FSR 2", 8:"XeSS SR"}
 LS_SCALERS = {1:"LS1", 6:"Anime4K M", 3:"NIS"}
 # Optional fields are absent from legacy presets and their exports until used.
 EXTRA_DEFAULTS = {"mp_mode":0, "ls_scaler":0, "ls_flow":100, "ls_queue":1, "ls_sharpness":1}
@@ -30,7 +30,7 @@ DEFAULTS = {
     "first_pacing": STEADY_PACING,
 }
 _LIMITS = {"scale_mode": (LANCZOS, TEXT_SMOOTH), "fg_backend": (EXTERNAL, LOSSLESS), "multiplier": (2, 6), "flow": (10, 100), "queue": (0, SMART_BUFFER), "sharpness": (0, 100),
-           "mp_mode": (0,3), "ls_scaler": (0,6), "ls_flow": (25,100), "ls_queue": (0,2), "ls_sharpness": (0,10),
+           "mp_mode": (0,max(MAGPIE_SCALERS)), "ls_scaler": (0,6), "ls_flow": (25,100), "ls_queue": (0,2), "ls_sharpness": (0,10),
            "target_fps": (30, 1000), "counter_pos": (0, 3), "first_pacing": (0, STEADY_PACING)}
 _VERSION = 1
 _MAX_BYTES = 2 * 1024 * 1024

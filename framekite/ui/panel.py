@@ -776,7 +776,7 @@ class Panel(QWidget):
             return
         selected = self._scaler_selection()[:2]
         for key,mode,caption,_,hint,filename,_ in self._scaler_choices():
-            if (key,mode)!=selected:
+            if (key,mode)!=selected or filename is None:
                 continue
             image = QPixmap(str(SAMPLES/f"{filename}.png"))
             if image.isNull():
@@ -806,8 +806,14 @@ class Panel(QWidget):
             for value,hint,strength in (
                     (1,"小字、图标更平滑","神经网络 · 细字"),
                     (2,"突出细节，也会放大噪点","神经网络 · 轮廓"),
-                    (3,"开销低，边缘略锐","NVIDIA · 锐化 10%")):
-                yield ("mp_mode",value,MAGPIE_SCALERS[value],hint,strength,f"magpie-{value}",
+                    (3,"开销低，边缘略锐","NVIDIA · 锐化 10%"),
+                    (4,"实验性 · 从捕获帧重建细节","时序 · DLSS SR"),
+                    (5,"实验性 · 从连续帧重建细节","时序 · FSR 4"),
+                    (6,"实验性 · 从连续帧重建","时序 · FSR 3"),
+                    (7,"实验性 · 轻量时序重建","时序 · FSR 2"),
+                    (8,"实验性 · 从捕获帧重建细节","时序 · XeSS SR")):
+                sample = f"magpie-{value}" if value<=3 else None
+                yield ("mp_mode",value,MAGPIE_SCALERS[value],hint,strength,sample,
                        not s["fg_enabled"] and not self.session)
         if not s["fg_enabled"] or lossless_mode(s):
             for value in ls.SCALERS:
@@ -831,9 +837,12 @@ class Panel(QWidget):
         row.addWidget(label("1080p 窗口放大到 1440p","section"),1)
         row.addWidget(button("关闭",dialog.reject,"compact"))
         panel.addLayout(row)
-        panel.addWidget(label("以下是同一张测试图的实际输出，点击名称切换。Magpie 仅限单独缩放。"
-                              if self.settings["fg_enabled"] and not lossless_mode(self.settings)
-                              else "以下是同一张测试图的实际输出。点击名称切换，保留原来的锐化设置。","hint",True))
+        sample_hint = ("以下是同一张测试图的实际输出，点击名称切换。Magpie 仅限单独缩放。"
+                       if self.settings["fg_enabled"] and not lossless_mode(self.settings)
+                       else "以下是同一张测试图的实际输出。点击名称切换，保留原来的锐化设置。")
+        if self._scaler_selection()[0]=="mp_mode" and self._scaler_selection()[1]>=4:
+            sample_hint += " 当前选中的实验性时序算法需要真实运动画面，暂无离线样张；这里只展示空间缩放样张。"
+        panel.addWidget(label(sample_hint,"hint",True))
         scroll = QScrollArea()
         scroll.setFrameShape(QFrame.NoFrame)
         scroll.setWidgetResizable(True)
@@ -856,6 +865,11 @@ class Panel(QWidget):
         choices = list(self._scaler_choices())
         choices.sort(key=lambda item:item[0]!=selected[0])
         for key,mode,caption,_,hint,filename,enabled in choices:
+            # The offline chart only contains recordings of the three spatial
+            # networks. Experimental temporal upscalers need live motion
+            # vectors, so never present an unrelated or missing sample as theirs.
+            if filename is None:
+                continue
             row = box(horizontal=not compact,gap=6 if compact else 12)
             item = box(horizontal=compact,gap=8 if compact else 5)
             if not compact:
@@ -904,6 +918,9 @@ class Panel(QWidget):
                     menu.addSeparator()
                     hint = "先关闭帧生成" if self.settings["fg_enabled"] else "仅缩放"
                     menu.addAction(f"Magpie  ·  {hint}").setEnabled(False)
+                elif last=="mp_mode" and value==4:
+                    menu.addSeparator()
+                    menu.addAction("Magpie 实验性  ·  捕获帧时序重建").setEnabled(False)
                 if key=="ls_scaler" and last is not None:
                     menu.addSeparator()
                     menu.addAction("小黄鸭  ·  可配合 LSFG 4").setEnabled(False)
@@ -970,11 +987,18 @@ class Panel(QWidget):
             "场景和文字一起放大。画面偏糊时稍加锐化，文字有白边时调低。" if active else
             "保持游戏分辨率，只增强边缘。文字有白边时调低或关闭。")
         if mp:
-            self.scale_tuning_hint.setText({
+            temporal = {
+                4:"DLSS SR · 实验性：从已捕获的画面估算运动并重建细节，不读取游戏的原生深度。快速镜头可能有拖影或边缘抖动，显卡不支持时会启动失败。",
+                5:"FSR 4 · 实验性：从连续捕获帧重建细节，不读取游戏的原生深度。快速镜头可能有拖影，显卡或后端不支持时会启动失败。",
+                6:"FSR 3 · 实验性：用连续捕获帧估算运动并重建细节。画面快速变化时可能出现拖影，显卡或后端不支持时会启动失败。",
+                7:"FSR 2 · 实验性：用连续捕获帧估算运动并重建细节。相较 FSR 3/4 负担可能较轻，但快速运动仍可能有拖影。",
+                8:"XeSS SR · 实验性：从已捕获的画面估算运动并重建细节，不读取游戏的原生深度。快速镜头可能有拖影，显卡或后端不支持时会启动失败。",
+            }
+            self.scale_tuning_hint.setText(temporal.get(s["mp_mode"],{
                 1:"CuNNy · 适合小字、图标和动漫线条。先用神经网络放大 2 倍，再匹配屏幕尺寸。",
                 2:"FSRCNNX · 轮廓更清晰，部分细线可能偏硬。文字有白边时试试 CuNNy。",
                 3:"NIS · NVIDIA 的空间缩放，使用 10% 锐化。无需载入 DLSS。",
-            }[s["mp_mode"]])
+            }.get(s["mp_mode"],"")))
         self.ls_picture.setVisible(lossless_mode(s))
         self.ls_picture.setEnabled(not self.session)
         self.ls_fg.setVisible(bool(s["fg_enabled"]))

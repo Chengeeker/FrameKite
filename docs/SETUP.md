@@ -77,9 +77,9 @@ notepad.exe '.local\paths.ini'
 
 ### Magpie
 
-从 [Magpie v0.13.0](https://github.com/Blinue/Magpie/releases/tag/v0.13.0) 获取 x64 便携 ZIP，保留原文件 `.local\magpie-0.13.0\Magpie-v0.13.0-x64.zip`。将同一个 ZIP 解压到同级 `portable`，应当能看到 `.local\magpie-0.13.0\portable\Magpie.exe`。启动前会对照原压缩包逐个检查文件。
+从 [Magpie Experimental v0.7.1](https://github.com/SAOG0721/Magpie/releases/tag/v0.7.1-experimental) 获取 x64 便携 ZIP，保留原文件 `.local\magpie-0.7.1-experimental\Magpie-Experimental-x64.zip`。将同一个 ZIP 解压到同级 `portable`，即把压缩包内的 `Magpie-Experimental-x64` 目录内容放到 `.local\magpie-0.7.1-experimental\portable`，应当能看到 `.local\magpie-0.7.1-experimental\portable\Magpie.exe`。启动前会对照原压缩包逐个检查文件，解压后约需 809 MiB。
 
-先从托盘正常退出其他 Magpie 实例。把源窗口缩小并关闭面板补帧，选 CuNNy、FSRCNNX 或 NIS 等可用的单独缩放选项。不要把个人 Magpie 配置目录作为便携目录，面板需要写入独立的临时配置。
+先从托盘正常退出其他 Magpie 实例。把源窗口缩小并关闭面板补帧，再选择单独缩放算法：CuNNy、FSRCNNX、NIS 为空间缩放；DLSS SR、FSR 4、FSR 3、FSR 2、XeSS SR 为实验性时序重建，直接从已捕获的画面估算运动，不读取游戏的原生深度和相机抖动，快速镜头可能有拖影，显卡或后端不支持时会启动失败。不要把个人 Magpie 配置目录作为便携目录，面板需要写入独立的临时配置。
 
 ### Lossless Scaling
 
@@ -109,7 +109,7 @@ RIFE 和 RTX 视频增强需要专门的 DirectML 视频组件。便携版已附
 | --- | --- |
 | MFG Super Motion 1.1.5 便携 RAR | `83fe51442835bb940b8d603c60cbd3117b50bce0d362fb1da28f1a6f8e7542be` |
 | NVIDIA DLSS-G v310.9.16 x64 运行库 | `8d59d49b36410dd6b62fef2503a5871d347415bd85d943fa0848563a95dd50c7` |
-| Magpie v0.13.0 x64 ZIP | `a3f774dce9d2e050fb0934c362d51d8db459a2e79e6f937bdb86852312899a9e` |
+| Magpie Experimental 0.7.1 x64 ZIP | `a043ab5af2629f0f87e7dcf69492789b2af63a4f4881b70f1ea5ad634e6a306c` |
 | Interpolate-it v1.1.1 源码 ZIP | `b592229481b421ee006deb80ddfeaa69d6dd8657598cc2f102da0819e7e646c6` |
 | Interpolate-it v1.1.1 安装包 | `182c99fafb433a28350a65a43c01ad168e43348a6fbcf9214aa33bd332704755` |
 | InnoUnp 2.72 工具 ZIP | `d987918fa192bd05c775492be3f49b73cba526d74102c6bf7d81839c6ca445fa` |

@@ -45,8 +45,8 @@ COMPONENTS = {
                       ("mfg", "nvidia"),
                       (("MFG 非商业使用限制", "https://github.com/NODIX-TECH/MFG-SUPER-MOTION/blob/1.1.5/LICENSE"),
                        ("NVIDIA DLSS 许可", "https://github.com/NVIDIA/DLSS/tree/v310.9.16"))),
-    "scale": Component("独立缩放", "用 Magpie 放大游戏或浏览器窗口，无需补帧", "magpie-0.13.0",
-                       ("magpie",), (("Magpie 0.13", "https://github.com/Blinue/Magpie/releases/tag/v0.13.0"),)),
+    "scale": Component("独立缩放", "用 Magpie Experimental 放大窗口，含实验性时序重建，无需补帧", "magpie-0.7.1-experimental",
+                       ("magpie",), (("Magpie Experimental 0.7.1", "https://github.com/SAOG0721/Magpie/releases/tag/v0.7.1-experimental"),)),
     "replay": Component("游戏回放", "标记前后各 5 秒的画面，需要 NVENC", "ffmpeg-9.1-essentials_build",
                         ("ffmpeg",), (("FFmpeg 9.1", "https://github.com/GyanD/codexffmpeg/releases/tag/9.1"),)),
 }
@@ -109,15 +109,23 @@ def obtain(info, target, report, offline=None):
         raise ValueError(f'{info["file"]} 校验未通过，未启用。')
 
 
-def extract_zip(archive, directory):
+def extract_zip(archive, directory, *, max_bytes=600 * 1024**2, root=None):
     # An archive must already match the pinned size and SHA-256.
     directory.mkdir()
     with ZipFile(archive) as bundle:
         members = bundle.infolist()
-        if len(members) > 5000 or sum(m.file_size for m in members) > 600 * 1024**2:
+        if len(members) > 5000 or sum(m.file_size for m in members) > max_bytes:
             raise ValueError("解压体积超出预期。")
         for member in members:
             relative = PureWindowsPath(member.filename)
+            if root is not None:
+                if not relative.parts or relative.parts[0] != root:
+                    raise ValueError("压缩包包含异常路径。")
+                if len(relative.parts) == 1:
+                    if member.is_dir():
+                        continue
+                    raise ValueError("压缩包包含异常路径。")
+                relative = PureWindowsPath(*relative.parts[1:])
             if (relative.anchor or not relative.parts or ".." in relative.parts
                     or any(os.path.isreserved(p) for p in relative.parts)
                     or (member.external_attr >> 16) & 0o170000 == 0o120000):
@@ -180,7 +188,11 @@ def _expand(key, files, work, cancelled):
         for name in ("portable", "host"):
             _publish(parts / name, result / name, cancelled)
     elif key == "scale":
-        extract_zip(files["magpie"], result / "portable")
+        # The experimental release ships a top-level folder and native
+        # runtimes (about 809 MiB expanded). Keep the pinned-archive check;
+        # only the declared expanded-size limit and folder prefix differ.
+        extract_zip(files["magpie"], result / "portable", max_bytes=900 * 1024**2,
+                    root="Magpie-Experimental-x64")
         files["magpie"].rename(result / FILES["magpie"]["file"])
     else:
         archive = files["mfg" if key == "game" else "ffmpeg"]

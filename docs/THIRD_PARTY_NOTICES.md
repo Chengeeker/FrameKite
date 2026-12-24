@@ -37,7 +37,7 @@ FrameKite（帧鸢）由独立开发者 Chengeeker 维护。Copyright © 2026 Ch
 
 | 组件 | 关系与相关条款 |
 | --- | --- |
-| [Magpie v0.13.0](https://github.com/Blinue/Magpie/tree/v0.13.0) | 以独立程序运行，负责单独缩放。上游使用 [GPLv3](https://github.com/Blinue/Magpie/blob/v0.13.0/LICENSE)。其着色器另有作者声明，请保留原包所附文件。 |
+| [Magpie Experimental 0.7.1](https://github.com/SAOG0721/Magpie/tree/v0.7.1-experimental) | 以独立程序运行，负责单独缩放。实验版由 [Magpie 上游](https://github.com/Blinue/Magpie)派生，沿用 [GPLv3](https://github.com/SAOG0721/Magpie/blob/v0.7.1-experimental/LICENSE)。其着色器和随包的 DLSS、FSR、XeSS 运行库另有作者及厂商声明，请保留原包所附文件。仓库只包含本项目的控制器和小体积配置，不包含该实验版的二进制文件、源码或修改补丁。 |
 | [MFG Super Motion 1.1.5](https://github.com/NODIX-TECH/MFG-SUPER-MOTION/tree/1.1.5) | 外置 DLSS-G 与部分缩放功能调用独立进程，通过参数、控制命令和运行状态通信。该版本的作者 NODIX-TECH 指定了 [PolyForm Strict 1.0.0](https://github.com/NODIX-TECH/MFG-SUPER-MOTION/blob/1.1.5/LICENSE)。请先阅读[完整条款](https://polyformproject.org/licenses/strict/1.0.0/)，特别是非商业用途等限制。仓库仅含本项目的控制器和文件校验摘要，不包含引擎、其源码或修改补丁。 |
 | [NVIDIA DLSS](https://github.com/NVIDIA/DLSS/tree/v310.9.16)、[Smooth Motion](https://www.nvidia.com/en-us/geforce/news/gfecnt/20251/nvidia-app-update-dlss-overrides-and-more/) 和 RTX Video | 依赖用户取得的 NVIDIA 运行库、显卡及驱动。请遵守相应 SDK、运行库和驱动条款。NVAPI 头文件的 MIT 声明不覆盖这些二进制文件。 |
 | [Lossless Scaling](https://store.steampowered.com/app/993090/Lossless_Scaling/) | 商业软件。LSFG 是其专有模型。选用该方案时，独立子进程会加载本机正版安装目录内的 `Lossless.dll`。openls 的 MIT 许可不覆盖 Lossless Scaling。 |

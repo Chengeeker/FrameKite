@@ -1,4 +1,5 @@
 import ctypes as c
+import json
 import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -61,7 +62,7 @@ class Routing(unittest.TestCase):
             self.assertEqual(store.path.read_bytes(),before)
 
     def test_optional_invalid_data(self):
-        for kwargs in (dict(mp_mode=True),dict(mp_mode=4),dict(ls_flow=15),dict(ls_queue=3),
+        for kwargs in (dict(mp_mode=True),dict(mp_mode=9),dict(mp_mode=-1),dict(ls_flow=15),dict(ls_queue=3),
                        dict(ls_scaler=7),dict(ls_scaler=2),dict(mp_mode=1,ls_scaler=1),dict(ls_sharpness=11),
                        dict(ls_path="x"),dict(mp_mode=1.5)):
             with self.subTest(kwargs=kwargs), self.assertRaises(ValueError):
@@ -99,6 +100,9 @@ class MagpieSafety(unittest.TestCase):
             settings = mp.configuration(name,engine.GAME,"UnityWndClass")
             self.assertFalse(settings["autoCheckForUpdates"] or settings["alwaysRunAsAdmin"])
             self.assertFalse(any(settings["shortcuts"].values()))
+            self.assertEqual(settings["adminStartupDefaultsVersion"],1)
+            self.assertEqual(settings["adminAutoStartDefaultsVersion"],1)
+            self.assertEqual(set(settings["shortcuts"]),set(mp.SHORTCUTS))
             default,profile = settings["profiles"]
             self.assertNotIn("autoScale",default)
             self.assertEqual(profile["pathRule"],str(engine.GAME))
@@ -111,8 +115,50 @@ class MagpieSafety(unittest.TestCase):
             self.assertEqual(effects[-1]["scalingType"],1)
             if name=="NIS":
                 self.assertEqual(effects[0]["parameters"]["sharpness"],.1)
+            elif name in mp.TEMPORAL:
+                self.assertEqual(len(effects),1)
+                self.assertEqual(effects[0]["scalingType"],1)
+                self.assertEqual(effects[0]["parameters"]["opticalFlowMethod"],0)
+                self.assertEqual(effects[0]["parameters"]["amdOpticalFlowMode"],1)
+                self.assertEqual(effects[0]["parameters"]["nvidiaOpticalFlowQuality"],2)
+                self.assertEqual(effects[0]["parameters"].get("renderPreset"),11 if name=="DLSS SR" else None)
             else:
                 self.assertEqual(effects[-1]["name"],"Lanczos")
+
+    def test_experimental_v4e_keeps_new_defaults_and_neutralizes_on_close(self):
+        with TemporaryDirectory() as tmp:
+            # write_config rejects non-canonical paths, exactly as before.
+            root = Path(tmp).resolve()
+            legacy,v4e = root/"config.json",root/"v4e"/"config.json"
+            with patch.object(mp,"CONFIG",legacy),patch.object(mp,"CONFIG_V4E",v4e):
+                active = mp.configuration("DLSS SR",engine.GAME,"UnityWndClass")
+                mp.write_config(active)
+                self.assertEqual(json.loads(legacy.read_text("utf-8")),active)
+                self.assertFalse(v4e.exists())
+                # First launch migrates legacy input to a complete v4e document
+                # with settings our minimal controller config does not know.
+                v4e.parent.mkdir(parents=True)
+                migrated = dict(active,language="zh-CN",experimentalFuture={"keep":True},
+                                shortcuts={**active["shortcuts"],"future":4321})
+                migrated["profiles"] = [dict(p,frameRefresh={"pacing":0}) for p in active["profiles"]]
+                v4e.write_text(json.dumps(migrated),encoding="utf-8")
+                mp.write_config(active)
+                saved = json.loads(v4e.read_text("utf-8"))
+                self.assertEqual(saved["language"],"zh-CN")
+                self.assertEqual(saved["experimentalFuture"],{"keep":True})
+                self.assertEqual(saved["scalingModes"],active["scalingModes"])
+                self.assertFalse(saved["alwaysRunAsAdmin"] or saved["autoCheckForUpdates"])
+                self.assertEqual(saved["adminStartupDefaultsVersion"],1)
+                self.assertTrue(all(code==0 for code in saved["shortcuts"].values()))
+                self.assertEqual(saved["shortcuts"]["future"],0)
+                self.assertEqual(len(saved["profiles"]),2)
+                self.assertTrue(all(p["frameRefresh"]=={"pacing":0} for p in saved["profiles"]))
+                closed = mp.configuration("Lanczos",demo=True)
+                mp.write_config(closed)
+                saved = json.loads(v4e.read_text("utf-8"))
+                self.assertEqual([p.get("autoScale") for p in saved["profiles"]],[None])
+                self.assertEqual(saved["scalingModes"][0]["name"],"Lanczos")
+                self.assertEqual(saved["language"],"zh-CN")
 
     def test_close_neutralizes_only_owned_configuration(self):
         worker = object.__new__(mp.Worker)
@@ -308,9 +354,11 @@ class WindowFullscreenDemotion(unittest.TestCase):
 
     def test_untrusted_download_fails_closed(self):
         with TemporaryDirectory() as tmp,patch.object(mp,"DIR",Path(tmp)):
-            (Path(tmp)/"Magpie-v0.13.0-x64.zip").write_bytes(b"not Magpie")
+            (Path(tmp)/mp.ARCHIVE).write_bytes(b"not Magpie")
             with self.assertRaisesRegex(RuntimeError,"校验失败"):
                 mp.check()
+            # A correct archive qualifies by hash, so drift is caught by contents.
+            self.assertEqual(mp.SHA,"a043ab5af2629f0f87e7dcf69492789b2af63a4f4881b70f1ea5ad634e6a306c")
 
 
 class LosslessControls(unittest.TestCase):

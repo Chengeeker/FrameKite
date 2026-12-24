@@ -18,8 +18,10 @@ class ComponentTests(unittest.TestCase):
         self.local = self.base / ".local"
         self.zip = self.offline / "sample.zip"
         with ZipFile(self.zip, "w") as bundle:
-            bundle.writestr("Magpie.exe", b"not an executable")
-            bundle.writestr("effects/example.txt", b"sample")
+            # The experimental release wraps everything in one top-level folder.
+            bundle.writestr("Magpie-Experimental-x64/", b"")
+            bundle.writestr("Magpie-Experimental-x64/Magpie.exe", b"not an executable")
+            bundle.writestr("Magpie-Experimental-x64/effects/example.txt", b"sample")
         self.metadata = dict(file=self.zip.name, url="https://example.invalid/sample.zip",
                              size=self.zip.stat().st_size, sha256=setup.digest(self.zip))
         self.enterContext(patch.dict(setup.FILES, magpie=self.metadata))
@@ -81,6 +83,16 @@ class ComponentTests(unittest.TestCase):
                     bundle.writestr(path, b"test")
                 with self.assertRaises(ValueError):
                     setup.extract_zip(self.zip, Path(root) / "out")
+
+    def test_rejects_archive_without_the_pinned_top_level_folder(self):
+        with ZipFile(self.zip, "w") as bundle:
+            bundle.writestr("Magpie.exe", b"test")
+        with tempfile.TemporaryDirectory(dir=self.base) as root, self.assertRaises(ValueError):
+            setup.extract_zip(self.zip, Path(root) / "out", root="Magpie-Experimental-x64")
+        with ZipFile(self.zip, "w") as bundle:
+            bundle.writestr("Other/../Magpie.exe", b"test")
+        with tempfile.TemporaryDirectory(dir=self.base) as root, self.assertRaises(ValueError):
+            setup.extract_zip(self.zip, Path(root) / "out", root="Magpie-Experimental-x64")
 
     def test_tree_hash_covers_relative_paths_and_additional_files(self):
         path = self.offline / "sample.zip"

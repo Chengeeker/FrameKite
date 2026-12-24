@@ -5,6 +5,7 @@ import json
 import os
 import re
 import subprocess
+import sys
 import time
 
 from tests.checks.check_lossless import QApplication, Sheet, active, win
@@ -145,6 +146,9 @@ def main():
     out=mp.DIR/datetime.now().strftime("readback-%Y%m%d-%H%M%S")
     out.mkdir()
     print(out,flush=True)
+    # Temporal upscalers rebuild detail from estimated motion, so a still coded
+    # chart cannot judge them and they may fail without a matching GPU backend.
+    modes=[int(a) for a in sys.argv[1:]] or [m for m in MAGPIE_SCALERS if m<=3]
     try:
         window.show()
         window.raise_()
@@ -157,7 +161,8 @@ def main():
         active(app,window,target)
         if win.window_geometry(*target)[:2]!=(1920,1080) or win.bounds(target[0],None,True)[1]!=(2560,1440):
             raise RuntimeError("图案测试需要 1440p 屏幕和 1080p 原始窗口。")
-        for mode,name in MAGPIE_SCALERS.items():
+        for mode in modes:
+            name=MAGPIE_SCALERS[mode]
             result=run(app,window,target,mode,ff,out)
             print(name,result,flush=True)
     finally:

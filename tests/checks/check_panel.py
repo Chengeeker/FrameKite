@@ -14,7 +14,7 @@ from framekite.ui.panel import (QApplication, QDialog, QLineEdit, QPushButton, Q
 from framekite.engines import lossless_session as ls
 from PySide6.QtCore import Qt, QEvent
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QScrollArea
+from PySide6.QtWidgets import QLabel, QScrollArea
 from PySide6.QtGui import QFontDatabase
 
 
@@ -150,6 +150,22 @@ def check(w, path):
         assert w.solo_preview.isVisible() and not w.solo_sample.pixmap().isNull()
         assert w.flush() and ProfileStore(path).current==w.settings
         assert w.settings["scale_mode"]==1 and not w.sharpening.isVisible()
+    # Experimental temporal upscalers reuse the same solo-only routing but have
+    # no offline chart, so the panel must not show an unrelated sample.
+    for mode,name in ((4,"DLSS SR"),(5,"FSR 4"),(6,"FSR 3"),(7,"FSR 2"),(8,"XeSS SR")):
+        menu(w.scaler,name)
+        assert w.settings["mp_mode"]==mode and w.solo_mode.text()==name
+        assert "实验性" in w.scale_tuning_hint.text()
+        assert not w.solo_preview.isVisible()
+        assert w.flush() and ProfileStore(path).current==w.settings
+    w.compare_button.click()
+    pump()
+    sheet = w.findChild(QDialog,"scalerPreview")
+    assert sheet and sheet.isVisible()
+    assert "暂无离线样张" in " ".join(x.text() for x in sheet.findChildren(QLabel))
+    sheet.reject()
+    pump()
+    menu(w.scaler,"NIS")
     w.switches["fg_enabled"].click()
     pump()
     assert "Lanczos" in w.scaler.text() and w.settings["mp_mode"]==3

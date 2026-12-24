@@ -12,7 +12,7 @@ from framekite.diagnostics.live_metrics import FrameRates
 from framekite.game.genshin_mfg import ensure_engine_available
 from framekite.engines.magpie_runtime import CLASS, Worker, check, idle
 
-DIR = LOCAL/"magpie-evaluation-013"
+DIR = LOCAL/"magpie-evaluation-experimental"
 CASES = {
     "Lanczos": "Lanczos",
     "SGSR": "SGSR",
@@ -21,7 +21,7 @@ CASES = {
     "FSRCNNX": r"FSRCNNX\FSRCNNX",
     "k7 Anime": "k7_modernAnime_FHD_x2",
     "CuNNy": r"CuNNy2\CuNNy-fast-NVL",
-    "ArtCNN": "Ani4Kv2_ArtCNN_C4F32_i2",
+    "XeSS SR": r"XeSS\XeSS_SR",
 }
 
 

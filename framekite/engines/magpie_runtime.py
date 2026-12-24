@@ -1,10 +1,10 @@
-"""Private, hash-pinned Magpie 0.13 portable scaling. Never start a game."""
+"""Private, hash-pinned Magpie Experimental portable scaling. Never start a game."""
 import ctypes as c
 from ctypes import wintypes as w
 import hashlib
 import json
 import os
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 import subprocess
 import sys
 import zipfile
@@ -12,33 +12,54 @@ import zipfile
 from framekite.game import genshin_mfg as engine
 from framekite import windows_api as win
 
-DIR = engine.ROOT/".local"/"magpie-0.13.0"
+DIR = engine.ROOT/".local"/"magpie-0.7.1-experimental"
 PROGRAM = DIR/"portable"
 CONFIG = PROGRAM/"config"/"config.json"
-SHA = "a3f774dce9d2e050fb0934c362d51d8db459a2e79e6f937bdb86852312899a9e"
+CONFIG_V4E = PROGRAM/"config"/"v4e"/"config.json"
+ARCHIVE = "Magpie-Experimental-x64.zip"
+SHA = "a043ab5af2629f0f87e7dcf69492789b2af63a4f4881b70f1ea5ad634e6a306c"
 CLASS = "Window_Magpie_967EB565-6F73-4E94-AE53-00CC42592A22"
 EFFECTS = {
     "CuNNy": r"CuNNy2\CuNNy-fast-NVL",
     "FSRCNNX": r"FSRCNNX\FSRCNNX",
     "NIS": r"NIS\NIS",
     "Lanczos": "Lanczos",
+    "DLSS SR": r"DLSS\DLSS_SR",
+    "FSR 4": r"FSR4\FSR4_SR",
+    "FSR 3": r"FSR3\FSR3_SR",
+    "FSR 2": r"FSR2\FSR2_SR",
+    "XeSS SR": r"XeSS\XeSS_SR",
 }
+# Temporal upscalers take the captured frame as their input and write the
+# monitor-sized output directly. The spatial networks above instead need a
+# final Lanczos pass to reach the monitor size.
+TEMPORAL = ("DLSS SR", "FSR 4", "FSR 3", "FSR 2", "XeSS SR")
+# The experimental build registers nine global hotkeys by default. A private
+# controller must not steal any of them from the user's desktop.
+SHORTCUTS = ("scale", "windowedModeScale", "toolbar", "profiler", "effectParameters",
+             "screenshot", "toolbarPin", "comparison", "regionScale")
 
 
 def check():
     """Reject version drift or another app's configuration tree before starting."""
-    archive = DIR/"Magpie-v0.13.0-x64.zip"
-    if not archive.is_file() or archive.resolve()!=archive or hashlib.sha256(archive.read_bytes()).hexdigest()!=SHA:
-        raise RuntimeError("Magpie 0.13 便携包缺失或校验失败，请改用内置缩放。")
+    archive = DIR/ARCHIVE
+    if not archive.is_file() or archive.resolve()!=archive or _digest(archive)!=SHA:
+        raise RuntimeError("Magpie Experimental 便携包缺失或校验失败，请改用内置缩放。")
     expected = set()
     with zipfile.ZipFile(archive) as z:
         for item in z.infolist():
-            path = PROGRAM/item.filename
+            relative = PureWindowsPath(item.filename)
+            if not relative.parts or relative.parts[0] != "Magpie-Experimental-x64":
+                raise RuntimeError("Magpie 目录路径异常。")
+            relative = PureWindowsPath(*relative.parts[1:])
+            if not relative.parts:
+                continue
+            path = PROGRAM/relative
             if path.resolve()!=path or not path.is_relative_to(PROGRAM):
                 raise RuntimeError("Magpie 目录路径异常。")
             if not item.is_dir():
                 expected.add(path)
-                if not path.is_file() or path.read_bytes()!=z.read(item):
+                if not path.is_file() or not _same_file(path,z,item):
                     raise RuntimeError(f"Magpie 文件与发布包不符 · {path.name}")
     for path in PROGRAM.rglob("*"):
         if path.resolve()!=path or path.is_junction() or path.is_symlink():
@@ -49,6 +70,27 @@ def check():
                 raise RuntimeError(f"Magpie 目录存在额外组件 · {path.name}")
     if (Path(os.environ["SystemRoot"])/"System32/Magpie/TouchHelper.exe").exists():
         raise RuntimeError("为避免启动系统触摸助手，请改用内置缩放。")
+
+
+def _digest(path):
+    value = hashlib.sha256()
+    with path.open("rb") as stream:
+        for chunk in iter(lambda:stream.read(1024*1024),b""):
+            value.update(chunk)
+    return value.hexdigest()
+
+
+def _same_file(path,archive,item):
+    if path.stat().st_size != item.file_size:
+        return False
+    with path.open("rb") as local, archive.open(item) as packed:
+        while True:
+            left = local.read(1024*1024)
+            right = packed.read(len(left)) if left else b""
+            if left != right:
+                return False
+            if not left:
+                return True
 
 
 def idle():
@@ -64,7 +106,12 @@ def idle():
 
 def configuration(name, executable=None, cls=None, *, demo=False, effects_table=None):
     effects = [dict(name=(effects_table or EFFECTS)[name])]
-    if name not in ("Lanczos","SGSR","NIS"):
+    if name in TEMPORAL:
+        parameters = dict(opticalFlowMethod=0,amdOpticalFlowMode=1,nvidiaOpticalFlowQuality=2)
+        if name=="DLSS SR":
+            parameters["renderPreset"] = 11
+        effects[0]["parameters"] = parameters
+    elif name not in ("Lanczos","SGSR","NIS"):
         # Both networks have a fixed 2x stage. Resample to the actual monitor.
         effects.append(dict(name="Lanczos"))
     if name=="NIS":
@@ -79,18 +126,49 @@ def configuration(name, executable=None, cls=None, *, demo=False, effects_table=
         profiles.append(dict(profile,name="FrameKite",packaged=False,
                              pathRule=str(executable),classNameRule=cls,autoScale=1))
     return dict(autoCheckForUpdates=False,alwaysRunAsAdmin=False,showNotifyIcon=True,
+                adminStartupDefaultsVersion=1,adminAutoStartDefaultsVersion=1,
                 keepScreenOn=False,simulateExclusiveFullscreen=False,allowScalingMaximized=True,
-                shortcuts=dict(scale=0,windowedModeScale=0,toolbar=0,takeScreenshot=0),
+                shortcuts={key:0 for key in SHORTCUTS},
                 scalingModes=[dict(name=name,effects=effects)],profiles=profiles)
 
 
 def write_config(settings):
     # This is the controller's private portable copy, never %LOCALAPPDATA%/Magpie.
-    if CONFIG.resolve()!=CONFIG or (CONFIG.exists() and CONFIG.stat().st_nlink!=1):
+    _write(CONFIG,settings)
+    # Experimental reads v4e once it exists; the legacy file is migration input
+    # only. Patch the full v4e document so new defaults and per-profile fields
+    # survive instead of being dropped by a minimal replacement.
+    if CONFIG_V4E.exists():
+        try:
+            current = json.loads(CONFIG_V4E.read_text(encoding="utf-8-sig"))
+        except (OSError, ValueError):
+            current = {}
+        if not isinstance(current,dict):
+            current = {}
+        merged = dict(current)
+        for key in ("autoCheckForUpdates","alwaysRunAsAdmin","showNotifyIcon",
+                    "adminStartupDefaultsVersion","adminAutoStartDefaultsVersion",
+                    "keepScreenOn","simulateExclusiveFullscreen","allowScalingMaximized"):
+            if key in settings:
+                merged[key] = settings[key]
+        old_shortcuts = current.get("shortcuts") if isinstance(current.get("shortcuts"),dict) else {}
+        merged["shortcuts"] = {key:0 for key in set(SHORTCUTS)|set(old_shortcuts)}
+        merged["scalingModes"] = settings["scalingModes"]
+        old_profiles = current.get("profiles") if isinstance(current.get("profiles"),list) else []
+        profiles = []
+        for index,profile in enumerate(settings["profiles"]):
+            base = old_profiles[index] if index<len(old_profiles) and isinstance(old_profiles[index],dict) else {}
+            profiles.append({**base,**profile})
+        merged["profiles"] = profiles
+        _write(CONFIG_V4E,merged)
+
+
+def _write(path,data):
+    if path.resolve()!=path or (path.exists() and (path.is_symlink() or path.stat().st_nlink!=1)):
         raise RuntimeError("Magpie 配置路径异常。")
-    CONFIG.parent.mkdir(exist_ok=True)
-    with CONFIG.open("w",encoding="utf-8") as stream:
-        json.dump(settings,stream,indent=2)
+    path.parent.mkdir(parents=True,exist_ok=True)
+    with path.open("w",encoding="utf-8") as stream:
+        json.dump(data,stream,indent=2)
 
 
 def output_window(pid, source):
