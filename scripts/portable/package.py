@@ -251,8 +251,8 @@ def package():
     # advanced page and enables it, so a build without it stays functional.
     stub = WORK / "FrameCap.dll"
     if stub.is_file():
-        (APP / "assets").mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(stub, APP / "assets" / "FrameCap.dll")
+        (APP / "framekite" / "assets").mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(stub, APP / "framekite" / "assets" / "FrameCap.dll")
     extract_zip(DOWNLOADS / "python.zip", APP / "runtime")
     for group, names in qt_files().items():
         for name in names:
