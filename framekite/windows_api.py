@@ -13,6 +13,8 @@ kernel.CloseHandle.argtypes = (w.HANDLE,)
 kernel.QueryFullProcessImageNameW.argtypes = (w.HANDLE, w.DWORD, w.LPWSTR, c.POINTER(w.DWORD))
 kernel.K32EnumProcessModules.argtypes = (w.HANDLE, c.POINTER(w.HMODULE), w.DWORD, c.POINTER(w.DWORD))
 kernel.K32GetModuleFileNameExW.argtypes = (w.HANDLE, w.HMODULE, w.LPWSTR, w.DWORD)
+kernel.GetCurrentThreadId.argtypes = ()
+kernel.GetCurrentThreadId.restype = w.DWORD
 user.GetForegroundWindow.restype = w.HWND
 user.RegisterHotKey.argtypes = (w.HWND,c.c_int,w.UINT,w.UINT)
 user.UnregisterHotKey.argtypes = (w.HWND,c.c_int)
@@ -30,6 +32,18 @@ user.MonitorFromWindow.argtypes = (w.HWND, w.DWORD)
 user.MonitorFromWindow.restype = w.HANDLE
 user.GetMonitorInfoW.argtypes = (w.HANDLE, c.c_void_p)
 user.ClientToScreen.argtypes = (w.HWND, c.POINTER(w.POINT))
+user.SetForegroundWindow.argtypes = (w.HWND,)
+user.SetForegroundWindow.restype = w.BOOL
+user.ShowWindow.argtypes = (w.HWND, c.c_int)
+user.ShowWindow.restype = w.BOOL
+user.BringWindowToTop.argtypes = (w.HWND,)
+user.BringWindowToTop.restype = w.BOOL
+user.AttachThreadInput.argtypes = (w.DWORD, w.DWORD, w.BOOL)
+user.AttachThreadInput.restype = w.BOOL
+user.GetWindowThreadProcessId.restype = w.DWORD
+_ENUM_PROC = c.WINFUNCTYPE(w.BOOL, w.HWND, w.LPARAM)
+user.EnumWindows.argtypes = (_ENUM_PROC, w.LPARAM)
+user.EnumWindows.restype = w.BOOL
 dwm.DwmGetWindowAttribute.argtypes = (w.HWND, w.DWORD, c.c_void_p, w.DWORD)
 dwm.DwmGetWindowAttribute.restype = w.LONG
 
@@ -125,6 +139,43 @@ def window_geometry(hwnd, pid) -> WindowGeometry | None:
     return WindowGeometry(*sizes, style & FRAME_STYLE)
 
 
+def game_windows(executable):
+    """List (hwnd, pid) pairs for the real game window, whatever is in front.
+
+    `foreground_game` only reports the window that already has focus, which is
+    never true right after the user clicks a button in our own panel. This walks
+    the top-level windows instead so the caller can raise the right one.
+    """
+    found = []
+    wanted = os.path.normcase(os.path.abspath(str(executable)))
+
+    @_ENUM_PROC
+    def visit(hwnd, _):
+        if not user.IsWindowVisible(hwnd):
+            return True
+        name = c.create_unicode_buffer(128)
+        if not user.GetClassNameW(hwnd, name, len(name)) or name.value != "UnityWndClass":
+            return True
+        pid = owner(hwnd)
+        if not pid:
+            return True
+        process = kernel.OpenProcess(0x1000, False, pid)
+        if not process:
+            return True
+        try:
+            buf = c.create_unicode_buffer(32768)
+            size = w.DWORD(len(buf))
+            if (kernel.QueryFullProcessImageNameW(process, 0, buf, c.byref(size))
+                    and os.path.normcase(os.path.abspath(buf.value)) == wanted):
+                found.append((int(hwnd), pid))
+        finally:
+            kernel.CloseHandle(process)
+        return True
+
+    user.EnumWindows(visit, 0)
+    return found
+
+
 def foreground_game(executable):
     hwnd = user.GetForegroundWindow()
     name, rect = c.create_unicode_buffer(128), w.RECT()
@@ -159,6 +210,42 @@ def _same_file(actual, expected):
     except (OSError, ValueError):
         return False
     return left == right
+
+
+SW_RESTORE = 9
+
+
+def activate(hwnd, pid):
+    """Bring the game window forward and confirm it became the foreground one.
+
+    Windows only lets the foreground application change focus, so attach our
+    input queue to the current foreground thread for the duration of the call.
+    The result is verified rather than assumed.
+    """
+    if not hwnd or not pid or owner(hwnd) != pid:
+        return False
+    try:
+        if user.IsIconic(hwnd):
+            user.ShowWindow(hwnd, SW_RESTORE)
+        foreground = user.GetForegroundWindow()
+        if foreground == hwnd:
+            return True
+        ours = kernel.GetCurrentThreadId()
+        theirs = w.DWORD()
+        if foreground:
+            user.GetWindowThreadProcessId(foreground, c.byref(theirs))
+        theirs = theirs.value
+        attached = bool(theirs and theirs != ours
+                        and user.AttachThreadInput(ours, theirs, True))
+        try:
+            user.BringWindowToTop(hwnd)
+            user.SetForegroundWindow(hwnd)
+        finally:
+            if attached:
+                user.AttachThreadInput(ours, theirs, False)
+        return user.GetForegroundWindow() == hwnd
+    except OSError:
+        return False
 
 
 def worker_runtime(child):

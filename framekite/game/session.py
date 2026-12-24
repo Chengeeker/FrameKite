@@ -38,9 +38,20 @@ class Session:
         end = time.monotonic() + 600
         last = None
         mismatches = 0
+        attempts = 0
         while time.monotonic() < end:
             if self.cancel.is_set() or win.stop_requested():
                 return None
+            # The engine only accepts a game that is already in front. Nothing
+            # else in the panel raises the window, so do it here instead of
+            # waiting for the user to alt-tab while the session looks stalled.
+            if not attempts % 4:
+                for hwnd, owner_pid in win.game_windows(engine.GAME):
+                    if pid and owner_pid != pid:
+                        continue
+                    if win.activate(hwnd, owner_pid):
+                        break
+            attempts += 1
             target = win.foreground_game(engine.GAME)
             if pid and target and target[1] != pid:
                 raise RuntimeError("当前原神进程与刚启动的客户端不符，未连接。")

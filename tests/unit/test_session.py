@@ -262,6 +262,29 @@ class SessionTests(unittest.TestCase):
         self.work("device", "waiting", error="10 分钟")
         self.engine.run.assert_not_called()
 
+    def test_wait_raises_the_game_window_instead_of_only_polling(self):
+        """Nothing else in the panel activates the game, so _wait must."""
+        with patch.object(self.win, "game_windows",
+                          return_value=[(TARGET[0], TARGET[1])]) as windows, \
+             patch.object(self.win, "activate", return_value=True) as activate:
+            self.job.cancel.wait.side_effect = lambda delay: self.job.cancel.set()
+            self.work("device", "waiting")
+        windows.assert_called_with(self.engine.GAME)
+        activate.assert_called_with(TARGET[0], TARGET[1])
+        self.engine.run.assert_not_called()
+
+    def test_wait_ignores_windows_of_a_different_process(self):
+        """When a launch pinned a pid, a stale client of another pid is skipped."""
+        client = Mock(pid=TARGET[1])
+        with patch("framekite.game.game_launch.launch_game_directly", return_value=client), \
+             patch.object(self.win, "game_windows",
+                          return_value=[(TARGET[0], TARGET[1] + 7)]), \
+             patch.object(self.win, "activate", return_value=True) as activate:
+            self.job.direct_launch = True
+            self.job.cancel.wait.side_effect = lambda delay: self.job.cancel.set()
+            self.work("device", "launching", "launched", "waiting")
+        activate.assert_not_called()
+
     def test_latest_settings_on_stable_window_and_forwarded_events(self):
         latest = dict(DEFAULTS, multiplier=6, counter=0, sharpness=31)
         self.job.changes.put(dict(DEFAULTS, multiplier=2))

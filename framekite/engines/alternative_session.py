@@ -184,6 +184,11 @@ def _lossless(session,target):
     child = None
     for attempt in range(2):
         try:
+            # ls.start refuses unless the game already has focus, and nothing
+            # else raises it. Do that first so the engine can be handed a valid
+            # window instead of retrying a check that cannot pass.
+            if win.user.GetForegroundWindow() != hwnd:
+                win.activate(hwnd, pid)
             child = ls.start(target,options)
             break
         except RuntimeError as exc:
