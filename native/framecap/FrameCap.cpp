@@ -81,6 +81,10 @@ namespace {
         }
         *g_framerate = value;
         VirtualProtect(g_framerate, sizeof(*g_framerate), old, &old);
+        // Confirm the write landed in the global we resolved. Reporting success
+        // from the fact that a store was issued is how a wrong address used to
+        // look like a working unlock.
+        if (*g_framerate != value) return false;
         if (g_shared) g_shared->applied = value;
         return true;
     }
@@ -107,11 +111,12 @@ namespace {
             if (info.Protect != PAGE_READWRITE && info.Protect != PAGE_WRITECOPY) continue;
             if (info.Type != MEM_IMAGE) continue;
 
-            // The cap is a small count once the engine initialises it. Zero is
-            // accepted so an early call still records the address; the caller
-            // rewrites the value immediately afterwards.
+            // Accept any value the engine could plausibly hold before it
+            // initialises the cap: -1 means "not set yet", 0 means zero, and a
+            // positive count is a real limit. Rejecting the sentinel made a
+            // cold start skip the correct global and match something else.
             const auto current = *reinterpret_cast<const int32_t*>(where);
-            if (current < 0 || current > 1000) continue;
+            if (current < -1 || current > 1000) continue;
             return reinterpret_cast<const int32_t*>(where);
         }
         return nullptr;

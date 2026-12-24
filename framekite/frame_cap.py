@@ -79,6 +79,10 @@ class Shared:
             kernel.CloseHandle(handle)
             raise OSError(ctypes.get_last_error(), "无法映射共享内存")
         self.handle, self.view = handle, view
+        # The mapping outlives a game restart: a previous session (or the game's
+        # own copy) leaves the old status behind, and a fresh stub would read it
+        # as "already applied" and never write. Always start from a clean block.
+        ctypes.memset(self.view, 0, size)
         return self
 
     def _read(self):
