@@ -253,6 +253,12 @@ def package():
     if stub.is_file():
         (APP / "framekite" / "assets").mkdir(parents=True, exist_ok=True)
         shutil.copyfile(stub, APP / "framekite" / "assets" / "FrameCap.dll")
+    # Optional in-game feature pack (FufuLauncher.UnlockerIsland, AGPL-3.0).
+    # Like the frame-rate helper it only loads when the advanced page enables it.
+    tools = WORK / "FrameKiteGameTools.dll"
+    if tools.is_file():
+        (APP / "framekite" / "assets").mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(tools, APP / "framekite" / "assets" / "FrameKiteGameTools.dll")
     extract_zip(DOWNLOADS / "python.zip", APP / "runtime")
     for group, names in qt_files().items():
         for name in names:

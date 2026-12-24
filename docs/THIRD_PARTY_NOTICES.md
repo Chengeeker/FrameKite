@@ -49,6 +49,8 @@ FrameKite（帧鸢）由独立开发者 Chengeeker 维护。Copyright © 2026 Ch
 
 - 视频插帧参考 [RIFE](https://github.com/hzwer/ECCV2022-RIFE)。运行时模型来自用户准备的 Interpolate-it 版本。模型权重、实现代码和宿主软件的授权需要分别核对。
 - 面板中的算法选项来自相应的外部引擎，名称用于说明选择。可参阅 [Anime4K](https://github.com/bloc97/Anime4K)、[CuNNy](https://github.com/funnyplanter/CuNNy)、[FSRCNNX](https://github.com/igv/FSRCNN-TensorFlow)、[NVIDIA Image Scaling](https://github.com/NVIDIAGameWorks/NVIDIAImageScaling) 及 [AMD FidelityFX FSR 1](https://github.com/GPUOpen-Effects/FidelityFX-FSR)。具体版本和实现以实际选择的引擎为准。
-- [PhyriadFG](https://github.com/Swately/PhyriadFG) 只参与独立性能对照。[NumPy](https://numpy.org/doc/stable/license.html) 仅用于部分开发测试。FufuLauncher 可作为用户自己的游戏启动方式，本项目不分发启动器或调整帧率上限插件。
+- [PhyriadFG](https://github.com/Swately/PhyriadFG) 只参与独立性能对照。[NumPy](https://numpy.org/doc/stable/license.html) 仅用于部分开发测试。FufuLauncher 可作为用户自己的游戏启动方式；本项目不分发芙芙启动器本体。
+- `native/gametools` 与 `FrameKiteGameTools.dll` 改编自 [FufuLauncher.UnlockerIsland](https://github.com/Loyrli/FufuLauncher.UnlockerIsland)（提交 `4955579d4a9e5211b694966e69f0dfd9bba8ed0c`，AGPL-3.0）。按 AGPL-3.0 要求，修改后的源码随本仓库提供，许可证见 `native/gametools/LICENSE-AGPL-3.0.txt`；它引用的 [MinHook](https://github.com/TsudaKageyu/minhook) 使用 BSD-2-Clause，许可证见 `native/gametools/MinHook/LICENSE.txt`。帧鸢的修改去掉了原插件的联网检查、远程弹窗、控制台与日志写入，只保留进程内的游戏功能钩子，配置改由控制器在注入前通过只读共享内存传入。
+- 这些游戏内工具会修改游戏进程内存，默认关闭且仅在高级功能中启用。它们与官方无关，使用风险由用户自行承担。
 
 游戏、商标与产品名称归各自权利人所有。以上引用仅用于说明兼容性、技术来源及使用条件，不表示官方合作或背书。若需要补充署名或更正来源，请通过 [Issues](https://github.com/Chengeeker/FrameKite/issues) 提供项目链接和涉及文件。

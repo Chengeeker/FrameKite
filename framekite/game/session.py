@@ -1,5 +1,7 @@
 """Background frame-generation sessions. Keep widgets on the GUI thread."""
+import ctypes
 import os
+import struct
 import queue
 import threading
 import time
@@ -13,7 +15,7 @@ from framekite.game import game_launch
 
 class Session:
     def __init__(self, settings, test_target=None, *, launch_size=None, fullscreen=False,
-                 restore=False, direct_launch=False, framecap=None):
+                 restore=False, direct_launch=False, framecap=None, gametools=None):
         self.events = queue.SimpleQueue()
         self.changes = queue.SimpleQueue()
         self.cancel = threading.Event()
@@ -26,6 +28,9 @@ class Session:
         # Advanced options, both off unless the user unlocked and enabled them.
         self.direct_launch = bool(direct_launch)
         self.framecap = framecap
+        # Packed native ModConfig bytes when the in-game tools are on, else None.
+        self.gametools = gametools
+        self.tools_block = None
         self.shared = None
         self.demo = bool(test_target and test_target[1] == os.getpid())
         self.driver = not (self.demo or restore) and driver_mode(settings)
@@ -79,6 +84,8 @@ class Session:
         target = self._wait(pid=client.pid)
         if target and self.framecap:
             self._apply_framecap(target[1])
+        if target and self.gametools:
+            self._apply_gametools(target[1])
         return target
 
     def _apply_framecap(self, pid):
@@ -127,6 +134,26 @@ class Session:
         except (OSError, ValueError):
             return None
 
+    def _apply_gametools(self, pid):
+        """Publish settings in a read-only mapping, then load the tools DLL.
+
+        The DLL reads the mapping once during attach. It installs hooks that
+        stay active until the game exits; closing the mapping only drops our
+        handle. A failure never stops the frame-generation session.
+        """
+        from framekite import frame_cap
+        try:
+            block = frame_cap.Shared(name="Local\\FrameKite.GameTools.v1")
+            block.open(size=8 + len(self.gametools))
+            ctypes.memmove(block.view, struct.pack("<II", 0x31474B46, len(self.gametools)), 8)
+            ctypes.memmove(block.view + 8, self.gametools, len(self.gametools))
+            self.tools_block = block
+            frame_cap.load(pid, frame_cap.STUB.with_name("FrameKiteGameTools.dll"))
+        except (OSError, RuntimeError, ValueError) as exc:
+            self.events.put({"type": "gametools_failed", "message": str(exc)})
+            return
+        self.events.put({"type": "gametools_applied"})
+
     def _drive(self, preference):
         if self.test_target is not None:
             raise RuntimeError("驱动 2× 仅支持重新启动官方原神客户端。")
@@ -141,6 +168,8 @@ class Session:
         self.events.put({"type":"driver_started","pid":client.pid,"changed":bool(preference.data)})
         if self.framecap and client.poll() is None:
             self._apply_framecap(client.pid)
+        if self.gametools and client.poll() is None:
+            self._apply_gametools(client.pid)
         while client.poll() is None:
             if self.cancel.wait(.25) or win.stop_requested():
                 return "驱动会话已停止。请重启游戏后再使用外置补帧。"
@@ -211,8 +240,12 @@ class Session:
                 target = self._wait(pid)
                 if target and self.framecap:
                     self._apply_framecap(target[1])
+                if target and self.gametools:
+                    self._apply_gametools(target[1])
             elif not target and self.direct_launch:
                 target = self._launch_directly()
+                # _launch_directly already injected into the process it started.
+                pid = target[1] if target else None
             if not target and not self.cancel.is_set() and not win.stop_requested():
                 target = self._wait(pid)
                 # The game was already running: nothing above launched it, so
@@ -220,6 +253,8 @@ class Session:
                 # the limit has no effect unless the panel starts the game.
                 if target and self.framecap and pid is None:
                     self._apply_framecap(target[1])
+                if target and self.gametools and pid is None:
+                    self._apply_gametools(target[1])
             if not target or self.cancel.is_set():
                 return
             while not self.changes.empty():
@@ -249,6 +284,12 @@ class Session:
                     error = " ".join(filter(None,(error,"驱动设置未恢复。",str(exc),smooth_motion.RECOVER)))
             if registered:
                 win.user.UnregisterHotKey(None, 1)
+            if self.tools_block:
+                try:
+                    self.tools_block.close()
+                except OSError:
+                    pass
+                self.tools_block = None
             if self.shared:
                 # Release the block the stub reports through. The game keeps the
                 # applied limit until it exits; only our own mapping goes away.

@@ -39,6 +39,9 @@ jobs:
       - name: Build the optional frame-rate helper
         shell: cmd
         run: call scripts\build_frame_cap.cmd
+      - name: Build the optional in-game tools (FufuLauncher UnlockerIsland, AGPL-3.0)
+        shell: cmd
+        run: call scripts\build_gametools.cmd
       - name: Package binaries and matching sources
         run: python -I -B -X utf8 scripts/portable/package.py package
       - name: Move the extracted archive and start the real EXE without system Python

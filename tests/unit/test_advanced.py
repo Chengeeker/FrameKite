@@ -8,7 +8,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from framekite import advanced, frame_cap
+from framekite import advanced, frame_cap, game_tools
 from framekite.advanced import ADVANCED_TAPS, FPS_DEFAULT, FPS_MAX, FPS_MIN, Advanced
 
 
@@ -75,9 +75,13 @@ class AdvancedStoreTests(unittest.TestCase):
         self.assertTrue(store.activated and store.framecap and store.direct_launch)
         self.assertEqual(store.fps_limit, 150)
         saved = json.loads(self.path.read_text(encoding="utf-8"))
-        self.assertEqual(saved, {"version": 1, "activated": True, "framecap": True,
-                                 "fps_limit": 150, "direct_launch": True})
+        self.assertEqual({k: saved[k] for k in ("version", "activated", "framecap",
+                                                "fps_limit", "direct_launch")},
+                         {"version": 2, "activated": True, "framecap": True,
+                          "fps_limit": 150, "direct_launch": True})
         self.assertFalse(set(saved) & {"unlocked", "fps_unlock"})
+        self.assertFalse(saved["gametools"])
+        self.assertFalse(game_tools.enabled(saved["tools"]))
 
     def test_legacy_hand_edit_still_cannot_grant_the_feature(self):
         self.path.write_text(json.dumps({
@@ -90,10 +94,11 @@ class AdvancedStoreTests(unittest.TestCase):
 
     def test_unknown_or_missing_keys_are_rejected(self):
         for payload in ({"version": 1, "activated": True},
-                        {"version": 2, "activated": True, "framecap": False,
+                        {"version": 3, "activated": True, "framecap": False,
                          "fps_limit": 120, "direct_launch": False},
-                        {"version": 1, "activated": True, "framecap": False,
-                         "fps_limit": 120, "direct_launch": False, "extra": 1}):
+                        {"version": 2, "activated": True, "framecap": False,
+                         "fps_limit": 120, "direct_launch": False, "gametools": False,
+                         "tools": {}, "extra": 1}):
             self.path.write_text(json.dumps(payload), encoding="utf-8")
             self.assertFalse(Advanced(self.path).activated)
 

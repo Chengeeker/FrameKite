@@ -130,6 +130,48 @@ def available():
     return STUB.is_file()
 
 
+def load(pid, module):
+    """Load one of our verified native modules into the game process.
+
+    `module` is a pinned DLL next to FrameCap.dll (for example the in-game
+    tools). The caller must have validated the module path and must own the
+    pid it already connected to. Raises RuntimeError when loading fails.
+    """
+    if type(pid) is not int or pid <= 0:
+        raise ValueError("目标进程无效。")
+    process = None
+    try:
+        process = kernel.OpenProcess(PROCESS_ALL, False, pid)
+        if not process:
+            raise RuntimeError(f"无法打开游戏进程，系统错误 {ctypes.get_last_error()}。")
+        path = str(module).encode("utf-16-le") + b"\x00\x00"
+        size = len(path)
+        remote = kernel.VirtualAllocEx(process, None, size, MEM_COMMIT_RESERVE, PAGE_READWRITE)
+        if not remote:
+            raise RuntimeError(f"无法在游戏进程内分配内存，系统错误 {ctypes.get_last_error()}。")
+        try:
+            written = ctypes.c_size_t()
+            if not kernel.WriteProcessMemory(process, remote, path, size,
+                                             ctypes.byref(written)) or written.value != size:
+                raise RuntimeError("无法写入游戏进程内存。")
+            k32 = kernel.GetModuleHandleW("kernel32.dll")
+            load = kernel.GetProcAddress(k32, b"LoadLibraryW")
+            if not load:
+                raise RuntimeError("无法定位 LoadLibraryW。")
+            thread = kernel.CreateRemoteThread(process, None, 0, load, remote, 0, None)
+            if not thread:
+                raise RuntimeError(f"无法在游戏进程内启动线程，系统错误 {ctypes.get_last_error()}。")
+            try:
+                kernel.WaitForSingleObject(thread, 15000)
+            finally:
+                kernel.CloseHandle(thread)
+        finally:
+            kernel.VirtualFreeEx(process, remote, 0, MEM_RELEASE)
+    finally:
+        if process:
+            kernel.CloseHandle(process)
+
+
 def inject(pid, fps):
     """Load the stub into the verified game process and request a frame limit.
 
@@ -145,46 +187,14 @@ def inject(pid, fps):
 
     # Create the block first so the stub finds it during its own attach.
     shared = Shared().open()
-    process = None
     try:
         # Publish the request before the stub loads: it reads the value as soon
         # as its worker finds the frame-limit variable, so writing afterwards
         # would race the first write.
         shared.request(fps)
-        process = kernel.OpenProcess(PROCESS_ALL, False, pid)
-        if not process:
-            raise RuntimeError(f"无法打开游戏进程，系统错误 {ctypes.get_last_error()}。")
-
-        path = str(STUB).encode("utf-16-le") + b"\x00\x00"
-        size = len(path)
-        remote = kernel.VirtualAllocEx(process, None, size, MEM_COMMIT_RESERVE, PAGE_READWRITE)
-        if not remote:
-            raise RuntimeError(f"无法在游戏进程内分配内存，系统错误 {ctypes.get_last_error()}。")
-        try:
-            written = ctypes.c_size_t()
-            if not kernel.WriteProcessMemory(process, remote, path, size,
-                                             ctypes.byref(written)) or written.value != size:
-                raise RuntimeError("无法写入游戏进程内存。")
-
-            k32 = kernel.GetModuleHandleW("kernel32.dll")
-            load = kernel.GetProcAddress(k32, b"LoadLibraryW")
-            if not load:
-                raise RuntimeError("无法定位 LoadLibraryW。")
-            thread = kernel.CreateRemoteThread(process, None, 0, load, remote, 0, None)
-            if not thread:
-                raise RuntimeError(f"无法在游戏进程内启动线程，系统错误 {ctypes.get_last_error()}。")
-            try:
-                kernel.WaitForSingleObject(thread, 15000)
-            finally:
-                kernel.CloseHandle(thread)
-        finally:
-            kernel.VirtualFreeEx(process, remote, 0, MEM_RELEASE)
-
+        load(pid, STUB)
         shared.request(fps)  # Re-assert in case the game reset it during load.
         return shared
     except BaseException:
         shared.close()
         raise
-    finally:
-        if process:
-            kernel.CloseHandle(process)

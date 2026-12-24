@@ -641,8 +641,10 @@ def main():
     def on_error(kind,exc,tb):
         sys.__excepthook__(kind,exc,tb)
         errors.append(exc)
+    from framekite import advanced as advanced_module
     with TemporaryDirectory(dir=LOCAL) as directory, \
          patch.object(engine,"preflight",return_value="Test GPU"), \
+         patch.object(advanced_module,"ADVANCED_PATH",Path(directory)/"advanced.json"), \
          patch.object(sys,"excepthook",on_error), patch.object(engine,"run",side_effect=AssertionError("capture")):
         path = Path(directory)/"profiles.json"
         w = Panel(ProfileStore(path))

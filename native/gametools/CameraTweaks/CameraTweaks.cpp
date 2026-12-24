@@ -1,0 +1,224 @@
+/*
+Copyright (c) FufuLauncher Dev Team. All rights reserved.
+Licensed under the AGPL-3.0 License.
+*/
+#include "CameraTweaks.h"
+
+#include "../Config/Config.h"
+#include "../MinHook/MinHook.h"
+#include "../Patterns/Patterns.h"
+#include "../Patterns/Game73.h"
+
+#include <Windows.h>
+#include <cmath>
+#include <cstdint>
+#include <cstring>
+#include <iostream>
+#include <ostream>
+namespace { std::ostream& __fk_sink = *new std::ostream(nullptr); }
+
+
+namespace CameraTweaks
+{
+    namespace
+    {
+        using namespace Offsets::CameraTweaks;
+        using BlenderTick = void (__fastcall*)(void*, float);
+        BlenderTick g_OriginalBlenderTick = nullptr;
+        using ViewInput = void(__fastcall*)(void*, uint64_t, bool, bool, void*);
+        ViewInput g_OriginalViewInput = nullptr;
+        void** g_InputRootSlot = nullptr;
+        using ViewDispatch = void(__fastcall*)(void*, uint64_t, void*);
+        using ViewSensitivity = float(__fastcall*)(void*, void*);
+        using ViewDeltaTime = float(__fastcall*)();
+        using ViewEventDispatch = void(__fastcall*)(void*, void*, void*);
+        ViewDispatch g_OriginalViewDispatch = nullptr;
+        ViewSensitivity g_HorizontalSensitivity = nullptr, g_VerticalSensitivity = nullptr;
+        ViewDeltaTime g_ViewDeltaTime = nullptr;
+        ViewEventDispatch g_ViewEventDispatch = nullptr;
+        const uint8_t* g_ViewDispatchHotfix = nullptr;
+        float g_ViewMinimumSquared = 0, g_ViewRadians = 0, g_ViewTimeBias = 0;
+        thread_local bool g_PreserveSmallViewInput = false;
+
+        int InputMode()
+        {
+            __try
+            {
+                if (!g_InputRootSlot || !*g_InputRootSlot) return 0;
+                auto* manager = *reinterpret_cast<uint8_t**>(static_cast<uint8_t*>(*g_InputRootSlot) +
+                    InputManagerSlot.Get());
+                return manager ? *reinterpret_cast<int*>(manager + InputModeField.Get()) : 0;
+            }
+            __except (EXCEPTION_EXECUTE_HANDLER) { return 0; }
+        }
+
+        void __fastcall HookViewInput(void* self, uint64_t input, bool smooth, bool sensitivity, void* method)
+        {
+            const bool preserve = Config::Get().disable_camera_smooth && InputMode() == KeyboardMouseMode;
+            const bool previous = g_PreserveSmallViewInput;
+            g_PreserveSmallViewInput = preserve;
+            if (preserve) smooth = false;
+            __try { g_OriginalViewInput(self, input, smooth, sensitivity, method); }
+            __finally { g_PreserveSmallViewInput = previous; }
+        }
+
+        bool IsSmallViewInput(uint64_t input)
+        {
+            float value[2]; memcpy(value, &input, sizeof(value));
+            return std::isfinite(value[0]) && std::isfinite(value[1]) &&
+                (value[0] != 0 || value[1] != 0) &&
+                value[0] * value[0] + value[1] * value[1] < g_ViewMinimumSquared;
+        }
+
+        bool PrepareSmallViewInput(void* self)
+        {
+            __try
+            {
+                // Keep the native hotfix route and the two live-binding checks.
+                if (!self || !g_ViewDispatchHotfix || *g_ViewDispatchHotfix) return false;
+                auto* bytes = static_cast<uint8_t*>(self);
+                auto* binding = *reinterpret_cast<uint8_t**>(bytes +
+                    ViewInputBinding.Get());
+                if (!binding || !*reinterpret_cast<void**>(binding + ViewBindingOwner) ||
+                    !*reinterpret_cast<void**>(binding + ViewBindingTarget)) return false;
+                return true;
+            }
+            __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+        }
+
+        void __fastcall HookViewDispatch(void* self, uint64_t input, void* method)
+        {
+            if (!g_PreserveSmallViewInput || !IsSmallViewInput(input) || !PrepareSmallViewInput(self))
+            {
+                g_OriginalViewDispatch(self, input, method);
+                return;
+            }
+            // Only replace the native near-zero rejection. Use its getters,
+            // float operation order, reusable event and dispatcher unchanged.
+            float value[2]; memcpy(value, &input, sizeof(value));
+            auto* bytes = static_cast<uint8_t*>(self);
+            bytes[ViewInputActive.Get()] = 1;
+            const auto event = ViewInputEvent.Get();
+            const float horizontal = g_HorizontalSensitivity(self, nullptr);
+            const float dx = ((-value[0] * horizontal) * g_ViewRadians) / (g_ViewDeltaTime() + g_ViewTimeBias);
+            *reinterpret_cast<double*>(bytes + event + 8) = dx;
+            const float vertical = g_VerticalSensitivity(self, nullptr);
+            const float dy = ((-value[1] * vertical) * g_ViewRadians) / (g_ViewDeltaTime() + g_ViewTimeBias);
+            *reinterpret_cast<double*>(bytes + event + 16) = dy;
+            g_ViewEventDispatch(self, bytes + event, nullptr);
+        }
+
+        uint8_t* Relative(uint8_t* instruction, size_t displacement, size_t length)
+        {
+            int32_t relative = 0; memcpy(&relative, instruction + displacement, sizeof(relative));
+            return instruction + length + relative;
+        }
+
+        bool FieldEquals(uint8_t* address, uint32_t expected)
+        {
+            uint32_t field = 0; memcpy(&field, address, sizeof(field)); return field == expected;
+        }
+
+        bool ResolveViewDispatch(uint8_t* dispatch)
+        {
+            // 7.3 stores the binding and event through RCX and RDI. The
+            // guarded conversion includes both getter calls and the tail jump.
+            auto gate = Game73::DispatchGate.Resolve();
+            auto convert = Game73::DispatchConvert.Resolve();
+            if (!dispatch || !gate || !convert ||
+                !FieldEquals(gate + 0x0E, ViewInputActive.Get()) ||
+                !FieldEquals(gate + 0x15, ViewInputBinding.Get()) ||
+                !FieldEquals(convert + 3, ViewInputEvent.Get()) ||
+                !FieldEquals(convert + 0x57, ViewInputEvent.Get() + 8) ||
+                !FieldEquals(convert + 0x8D, ViewInputEvent.Get() + 16)) return false;
+
+            auto horizontal = Game73::HorizontalSensitivity.Resolve();
+            auto vertical = Game73::VerticalSensitivity.Resolve();
+            auto delta = Game73::DeltaTime.Resolve();
+            auto send = Game73::SendEvent.Resolve();
+            if (!horizontal || !vertical || !delta || !send ||
+                Relative(convert + 0x0A, 1, 5) != horizontal ||
+                Relative(convert + 0x5E, 1, 5) != vertical ||
+                Relative(convert + 0x12, 1, 5) != delta ||
+                Relative(convert + 0x66, 1, 5) != delta ||
+                Relative(convert + 0xC3, 1, 5) != send) return false;
+
+            memcpy(&g_ViewMinimumSquared, Relative(gate, 4, 8), sizeof(float));
+            memcpy(&g_ViewRadians, Relative(convert + 0x2A, 5, 9), sizeof(float));
+            memcpy(&g_ViewTimeBias, Relative(convert + 0x38, 5, 9), sizeof(float));
+            if (g_ViewMinimumSquared != 0.00001f * 0.00001f ||
+                g_ViewRadians != 0.017453292f || g_ViewTimeBias != 0.0001f) return false;
+            g_HorizontalSensitivity = reinterpret_cast<ViewSensitivity>(horizontal);
+            g_VerticalSensitivity = reinterpret_cast<ViewSensitivity>(vertical);
+            g_ViewDeltaTime = reinterpret_cast<ViewDeltaTime>(delta);
+            g_ViewEventDispatch = reinterpret_cast<ViewEventDispatch>(send);
+            g_ViewDispatchHotfix = Relative(dispatch + 0x2C, 2, 7);
+            return true;
+        }
+
+        void __fastcall HookBlenderTick(void* self, float deltaTime)
+        {
+            if (self && deltaTime >= 0.0f && Config::Get().disable_camera_blend)
+            {
+                __try
+                {
+                    auto* state = static_cast<uint8_t*>(self);
+                    const float duration = *reinterpret_cast<float*>(state +
+                        BlenderDuration.Get());
+                    if (std::isfinite(duration) && duration > 0.0f)
+                    {
+                        *reinterpret_cast<float*>(state + BlenderElapsed.Get()) = duration;
+                    }
+                }
+                __except (EXCEPTION_EXECUTE_HANDLER)
+                {
+                }
+            }
+            if (g_OriginalBlenderTick) g_OriginalBlenderTick(self, deltaTime);
+        }
+    }
+
+    void Init()
+    {
+        // This is the observed mouse-input filter before camera event dispatch.
+        // Native sensitivity, inversion, TPS and output delivery remain native.
+        auto* input = Game73::ViewInput.Resolve();
+        auto* dispatch = Game73::ViewDispatch.Resolve();
+        auto* root = Game73::InputRoot.Resolve();
+        const bool valid = input && root && Game73::InputFilter.Resolve() && ResolveViewDispatch(dispatch);
+        if (valid)
+        {
+            g_InputRootSlot = reinterpret_cast<void**>(Relative(root, 3, 7));
+            if (MH_CreateHook(dispatch, reinterpret_cast<void*>(HookViewDispatch),
+                reinterpret_cast<void**>(&g_OriginalViewDispatch)) == MH_OK)
+            {
+                if (MH_CreateHook(input, reinterpret_cast<void*>(HookViewInput),
+                    reinterpret_cast<void**>(&g_OriginalViewInput)) == MH_OK)
+                    __fk_sink << "[SCAN] Camera view-input filter and small-input dispatch hooks ready.\n";
+                else
+                {
+                    MH_RemoveHook(dispatch);
+                    g_OriginalViewDispatch = nullptr;
+                    __fk_sink << "[WARN] Camera view-input hook failed; dispatch hook removed.\n";
+                }
+            }
+            else __fk_sink << "[WARN] Camera view-input hook failed; native filtering retained.\n";
+        }
+        else __fk_sink << "[WARN] Camera view-input path unsupported; native filtering retained.\n";
+
+        // Install while disabled too: configuration reload must be able to enable it.
+        {
+            auto* code = Game73::BlenderTick.Resolve();
+            if (code && Game73::BlendTimers.Resolve() &&
+                MH_CreateHook(code, reinterpret_cast<void*>(HookBlenderTick),
+                              reinterpret_cast<void**>(&g_OriginalBlenderTick)) == MH_OK)
+            {
+                __fk_sink << "[SCAN] CameraStateBlender Tick Hook Ready.\n";
+            }
+            else
+            {
+                __fk_sink << "[WARN] CameraStateBlender unavailable or layout unsupported; state blending unchanged.\n";
+            }
+        }
+    }
+}

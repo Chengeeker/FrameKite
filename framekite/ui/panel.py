@@ -304,6 +304,15 @@ class Panel(QWidget):
         self.hotkey.setAlignment(Qt.AlignCenter)
         foot.addWidget(self.hotkey)
         layout.addLayout(foot)
+        # A direct-launch shortcut is an ordinary convenience, not an advanced
+        # tweak: it is always visible and needs no unlock.
+        quick = box(margin=(27,4,27,0))
+        self.direct_launch_switch = Switch("没有启动器时直接启动原神")
+        self.direct_launch_switch.setToolTip(
+            "跳过米哈游启动器，直接打开已填写的游戏客户端。不会检查更新。")
+        self.direct_launch_switch.toggled.connect(self._direct_launch_toggled)
+        quick.addWidget(self.direct_launch_switch)
+        layout.addLayout(quick)
         return left
 
     def show_support(self, title):
@@ -331,6 +340,19 @@ class Panel(QWidget):
         """Read the advanced settings, falling back to locked defaults."""
         from framekite.advanced import Advanced
         return Advanced()
+
+    def _direct_launch_toggled(self, on):
+        try:
+            self._advanced().set_direct_launch(bool(on))
+        except OSError as exc:
+            self.note(f"直接启动设置未保存：{exc}", WARM)
+
+    def _sync_direct_launch(self):
+        """Reflect the saved direct-launch choice without re-saving it."""
+        if not hasattr(self, "direct_launch_switch"):
+            return
+        with QSignalBlocker(self.direct_launch_switch):
+            self.direct_launch_switch.setChecked(self._advanced().direct_launch)
 
     def _sync_support_menu(self):
         """Show the advanced entry only once the About taps have unlocked it."""
@@ -676,6 +698,7 @@ class Panel(QWidget):
             self._slider_text(key)
         self._caption()
         self._mode()
+        self._sync_direct_launch()
         self._features()
         self._reset_guard()
         self.note(self.store.warning or "更改将自动保存", ERROR if self.store.warning else SUB)
@@ -1702,10 +1725,14 @@ class Panel(QWidget):
         self._action("取消","stop")
         settings = self.store.current
         advanced = self._advanced()
+        from framekite import game_tools
+        tools = (game_tools.pack(advanced.tools)
+                 if advanced.activated and advanced.gametools else None)
         self.session = Session(
             settings,target,launch_size=launch_size,fullscreen=fullscreen,
             direct_launch=advanced.direct_launch,
-            framecap=advanced.fps_limit if advanced.framecap else None)
+            framecap=advanced.fps_limit if advanced.framecap else None,
+            gametools=tools)
         self.session.refresh = self.rate
         self._features()
         if not self.session.driver and settings["fg_enabled"]:
@@ -1804,6 +1831,10 @@ class Panel(QWidget):
             self.note(f"帧率上限已启用为 {data['fps']} FPS。",ACCENT)
         elif kind == "framecap_failed":
             self.note("帧率上限未生效：" + str(data.get("message", "")),WARM)
+        elif kind == "gametools_applied":
+            self.note("游戏内工具已载入，下次启动游戏后生效。",ACCENT)
+        elif kind == "gametools_failed":
+            self.note("游戏内工具未生效：" + str(data.get("message", "")),WARM)
         elif kind == "fg_skipped":
             # Driver interpolation was already on, so only scaling runs.
             self.note(str(data.get("reason", "")), WARM)
