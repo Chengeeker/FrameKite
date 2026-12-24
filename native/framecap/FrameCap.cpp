@@ -68,6 +68,8 @@ namespace {
     // before filling it in. Roughly a minute of retries covers a cold start.
     constexpr int MISS_LIMIT = 300;
     constexpr DWORD RETRY_DELAY_MS = 200;
+    // How often to check whether the engine reset the cap and put it back.
+    constexpr DWORD REASSERT_MS = 250;
 
     void Publish(Status status) {
         if (g_shared) g_shared->status = static_cast<int32_t>(status);
@@ -194,14 +196,17 @@ namespace {
         }
         Publish(Status::Ready);
 
-        // Keep the requested value applied while the process lives. The loop
-        // ends when the mapping disappears, so the thread never outlives a
-        // shutdown and never blocks the loader.
+        // Re-assert the requested limit continuously, not only when the value
+        // changes. The engine rewrites this global from its own settings once
+        // the world finishes loading, so a single store at attach time is
+        // silently undone minutes later; the game then runs at its own cap
+        // while this thread still believes the write succeeded.
         for (;;) {
-            Sleep(500);
+            Sleep(REASSERT_MS);
             if (!g_shared) return 0;
             const int32_t next = g_shared->requested;
-            if (next >= FPS_MIN && next <= FPS_MAX && next != g_shared->applied) {
+            if (next < FPS_MIN || next > FPS_MAX) continue;
+            if (g_framerate && *g_framerate != next) {
                 WriteLimit(next);
             }
         }
