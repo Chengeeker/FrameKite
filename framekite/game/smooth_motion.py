@@ -38,14 +38,24 @@ def _read_known():
     return state
 
 
+class SmoothMotionOn(RuntimeError):
+    """Driver interpolation is already on; the caller may continue without FG."""
+
+
 def check_external(pid):
     """Called again on rebind. Stopping a driver session cannot unload it in a live game."""
     data = _load()
     if data and data["applied"] and (data["pid"]==pid or data["pending"]):
         raise RuntimeError("本次游戏可能仍有驱动补帧。"+RECOVER if data["pending"] else
                            "本次游戏以驱动补帧启动。请重启原神后连接外置 DLSS-G。")
-    if _read_known().enabled:
-        raise RuntimeError("为避免叠加补帧，请在 NVIDIA App 关闭原神的平滑动作并重启游戏，或只开画面缩放。")
+    state = _read_known()
+    if state.enabled:
+        # Name the exact switch and where it lives: the setting is easy to turn
+        # on in NVIDIA App without realising it also interpolates this game.
+        raise SmoothMotionOn(
+            "NVIDIA App 里原神的「平滑动作」当前是开启的，它和外置补帧会叠加。"
+            "请在 NVIDIA App → 图形 → 原神 中关闭「平滑动作」后重试，"
+            "或在 FrameKite 里只开画面缩放。")
 
 
 def _restore(data):

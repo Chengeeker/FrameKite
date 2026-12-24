@@ -1780,6 +1780,9 @@ class Panel(QWidget):
             self.note(f"帧率上限已启用为 {data['fps']} FPS。",ACCENT)
         elif kind == "framecap_failed":
             self.note("帧率上限未生效：" + str(data.get("message", "")),WARM)
+        elif kind == "fg_skipped":
+            # Driver interpolation was already on, so only scaling runs.
+            self.note(str(data.get("reason", "")), WARM)
         elif kind == "scale_skipped":
             # Scaling could not enlarge a window already at monitor size. The
             # session continues with frame generation only.

@@ -158,19 +158,42 @@ class MagpieSafety(unittest.TestCase):
             alt.run(session,(10,42))
         run.assert_not_called()
 
-    def test_covered_game_reports_without_waiting(self):
-        """A visible game behind another window is a real mismatch, not a switch."""
+    def test_panel_in_front_waits_instead_of_failing(self):
+        """Clicking Run leaves our own panel in front; that is not a mismatch."""
         session=Session(validate(dict(scale_enabled=1,fg_enabled=0,mp_mode=3)))
         geom=alt.win.WindowGeometry(1920,1080,1920,1080,0)
-        started=time.monotonic()
-        with patch.object(alt.win,"foreground_game",return_value=None), \
+        target=(10,42)
+        seen={"n":0}
+
+        def foreground(_exe):
+            # The game comes back to the foreground after a few polls.
+            seen["n"]+=1
+            return target if seen["n"]>=3 else None
+
+        original=alt._check_window
+        with patch.object(alt.win,"foreground_game",side_effect=foreground), \
              patch.object(alt.win,"stop_requested",return_value=False), \
              patch.object(alt.win,"window_geometry",return_value=geom), \
              patch.object(alt.win.user,"GetForegroundWindow",return_value=999), \
+             patch.object(alt,"_check_window",
+                          side_effect=lambda s,t: original(s,t,timeout=1.0)), \
              patch.object(mp,"Worker") as run, \
-             self.assertRaisesRegex(RuntimeError,"被其他窗口挡住"):
+             self.assertRaises(RuntimeError):
+            alt.run(session,target)
+        # It waited for the switch rather than raising the covered-window error.
+        self.assertGreaterEqual(seen["n"],3)
+        run.assert_not_called()
+
+    def test_closed_game_reports_immediately(self):
+        """A window that is gone is a real problem, not a pending switch."""
+        session=Session(validate(dict(scale_enabled=1,fg_enabled=0,mp_mode=3)))
+        with patch.object(alt.win,"foreground_game",return_value=None), \
+             patch.object(alt.win,"stop_requested",return_value=False), \
+             patch.object(alt.win,"window_geometry",return_value=None), \
+             patch.object(alt.win,"owner",return_value=999), \
+             patch.object(mp,"Worker") as run, \
+             self.assertRaisesRegex(RuntimeError,"已关闭或更换"):
             alt.run(session,(10,42))
-        self.assertLess(time.monotonic()-started,5.0)
         run.assert_not_called()
 
 

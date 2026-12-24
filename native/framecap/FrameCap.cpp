@@ -16,6 +16,7 @@
 // WIN32_LEAN_AND_MEAN and NOMINMAX come from the build script's /D flags;
 // redefining them here would trip C4005 under /WX.
 #include <Windows.h>
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -110,6 +111,10 @@ namespace {
             const auto dest = rip + disp + 5;
             if (dest < code || dest + 1 > code + size || *dest != 0xE9) continue;
 
+            // Continue from the call target, not from just after the call:
+            // the setter body begins at the destination of that E8.
+            rip = dest;
+
             // Follow the thunk chain to the real body.
             int hops = 0;
             while (hops++ < 8 && rip + 5 <= code + size &&
@@ -119,22 +124,47 @@ namespace {
                 if (next <= rip || next >= code + size) break;
                 rip = next;
             }
-            // The setter stores through a RIP-relative operand:
+            // The store need not be the first instruction of the body, so scan
+            // a bounded window for a RIP-relative write:
             //   48 89 05 xx xx xx xx          (7 bytes, disp32 at +3, next at +7)
             //   48 C7 05 xx xx xx xx imm32    (11 bytes, disp32 at +3, next at +11)
-            if (rip + 7 > code + size) continue;
-            if (rip[0] != 0x48 || rip[2] != 0x05) continue;
-            size_t insn_len = 0;
-            if (rip[1] == 0x89) {
-                insn_len = 7;
-            } else if (rip[1] == 0xC7 && rip + 11 <= code + size) {
-                insn_len = 11;
-            } else {
-                continue;
+            const uint8_t* where = nullptr;
+            // Guard the subtraction: rip is known to be inside the section, but
+            // a malformed chain could put it at the very end.
+            if (rip < code || rip >= code + size) continue;
+            const size_t remaining = static_cast<size_t>(code + size - rip);
+            const size_t window = std::min<size_t>(0x400, remaining);
+            for (size_t step = 0; step + 7 <= window; step++) {
+                const auto* at = rip + step;
+                // Only consider instruction starts: the preceding byte must not
+                // be part of a longer encoding we are stepping through, so look
+                // for the exact operand form and validate the target after.
+                if (at[0] != 0x48 || at[2] != 0x05) continue;
+                size_t insn_len = 0;
+                if (at[1] == 0x89) {
+                    insn_len = 7;
+                } else if (at[1] == 0xC7 && step + 11 <= window) {
+                    insn_len = 11;
+                } else {
+                    continue;
+                }
+                const auto disp32 = *reinterpret_cast<const int32_t*>(at + 3);
+                const auto* dest_addr =
+                    at + static_cast<ptrdiff_t>(disp32) + static_cast<ptrdiff_t>(insn_len);
+                if (dest_addr < base || dest_addr + sizeof(int32_t) > base + image_size) continue;
+                // Being inside the image does not mean it is mapped: confirm
+                // the page is committed and readable before dereferencing it.
+                MEMORY_BASIC_INFORMATION probe{};
+                if (!VirtualQuery(dest_addr, &probe, sizeof(probe))) continue;
+                if (probe.State != MEM_COMMIT) continue;
+                if (probe.Protect & (PAGE_NOACCESS | PAGE_GUARD)) continue;
+                // A frame limit is a small positive count; reject obvious noise.
+                const auto current = *reinterpret_cast<const int32_t*>(dest_addr);
+                if (current < 1 || current > 1000) continue;
+                where = dest_addr;
+                break;
             }
-            const auto target = *reinterpret_cast<const int32_t*>(rip + 3);
-            const auto where = rip + static_cast<ptrdiff_t>(target) + static_cast<ptrdiff_t>(insn_len);
-            if (where < base || where + sizeof(int32_t) > base + image_size) continue;
+            if (!where) continue;
             auto variable = const_cast<int32_t*>(
                 reinterpret_cast<const int32_t*>(where));
 

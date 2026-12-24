@@ -82,7 +82,37 @@ class Session:
         except (OSError, RuntimeError, ValueError) as exc:
             self.events.put({"type": "framecap_failed", "message": str(exc)})
             return
+        # Injection only proves the DLL loaded. The stub still has to find the
+        # frame-limit variable, which can fail on an unrecognised build, so wait
+        # for the status it publishes and report the real outcome.
+        status = self._await_cap_status()
+        if status is None:
+            self.events.put({"type": "framecap_failed",
+                             "message": "组件已载入，但未在 10 秒内确认结果。"})
+            return
+        if status != helper.READY:
+            self.events.put({"type": "framecap_failed",
+                             "message": helper.STATUS.get(status, f"未知状态 {status}")})
+            return
         self.events.put({"type": "framecap_applied", "fps": self.framecap})
+
+    def _await_cap_status(self, timeout=10.0):
+        """Poll the stub's shared block until it leaves the starting state."""
+        end = time.monotonic() + timeout
+        while time.monotonic() < end:
+            if self.cancel.is_set() or win.stop_requested():
+                return None
+            try:
+                status = self.shared.status
+            except (OSError, ValueError):
+                return None
+            if status is not None and status != 0:
+                return status
+            self.cancel.wait(.1)
+        try:
+            return self.shared.status
+        except (OSError, ValueError):
+            return None
 
     def _drive(self, preference):
         if self.test_target is not None:

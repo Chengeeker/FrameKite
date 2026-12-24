@@ -56,6 +56,8 @@ STATUS = {
     4: "未找到帧率变量，游戏版本可能已更新",
     5: "写入帧率失败",
 }
+# The stub reports Idle until it finishes looking for the variable.
+READY = 1
 
 
 class Shared:

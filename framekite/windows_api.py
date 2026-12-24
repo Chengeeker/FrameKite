@@ -140,11 +140,25 @@ def foreground_game(executable):
         buf = c.create_unicode_buffer(32768)
         size = w.DWORD(len(buf))
         if kernel.QueryFullProcessImageNameW(process, 0, buf, c.byref(size)):
-            if Path(buf.value) == executable and owner(hwnd) == pid:
+            # Windows paths are case-insensitive, and the kernel reports the
+            # on-disk casing, which need not match how the caller spelled the
+            # path. Compare normalised forms so a case difference cannot make a
+            # running game look absent.
+            if _same_file(buf.value, executable) and owner(hwnd) == pid:
                 return hwnd, pid
     finally:
         kernel.CloseHandle(process)
     return None
+
+
+def _same_file(actual, expected):
+    """Compare two paths the way Windows does: case- and separator-insensitive."""
+    try:
+        left = os.path.normcase(os.path.abspath(actual))
+        right = os.path.normcase(os.path.abspath(str(expected)))
+    except (OSError, ValueError):
+        return False
+    return left == right
 
 
 def worker_runtime(child):

@@ -47,12 +47,13 @@ def _check_window(session, target, *, timeout=15.0, allow_covered=False):
         # and activation arrive a moment later; give the switch a short grace
         # period instead of failing the whole session on the first tick.
         #
-        # Only a minimized or hidden game means the user is still switching.
-        # A visible game owned by another window is a real mismatch and should
-        # report immediately rather than stall for the whole grace period.
+        # Clicking the panel's own button leaves the panel in front, so another
+        # window being foreground is the normal case rather than a mismatch.
+        # Only a missing window or a game owned by a different process is a
+        # real problem worth reporting before the grace period.
         geom_now = win.window_geometry(hwnd,pid)
-        if not allow_covered and geom_now is not None and win.user.GetForegroundWindow()!=hwnd:
-            raise RuntimeError("原神被其他窗口挡住了。请把它切到最前面，再点连接。")
+        if geom_now is None and not allow_covered and win.owner(hwnd) != pid:
+            raise RuntimeError("原神窗口已关闭或更换，请重新连接。")
         end = time.monotonic()+timeout
         # Tell the panel why nothing has started yet instead of leaving the
         # previous status on screen for the whole grace period.
@@ -167,7 +168,17 @@ def _lossless(session,target):
     hwnd,pid = target
     s = session.settings
     if s["fg_enabled"] and not session.demo:
-        smooth_motion.check_external(pid)
+        try:
+            smooth_motion.check_external(pid)
+        except smooth_motion.SmoothMotionOn as exc:
+            # Driver interpolation is on. Dropping frame generation keeps the
+            # session usable, and scaling stays valid because it is not
+            # interpolation. Tell the panel rather than failing outright.
+            if not s["scale_enabled"]:
+                raise
+            session.events.put(dict(type="fg_skipped", reason=str(exc)))
+            session.settings = dict(s, fg_enabled=0)
+            s = session.settings  # Fall through with frame generation off.
     options = ls.options(s,session.refresh)
     name = "LSFG 4" if options.fg else ls.SCALERS[options.scaler]
     child = None
@@ -180,8 +191,16 @@ def _lossless(session,target):
                 raise
             # Launching the game or verifying LS files can briefly lose focus;
             # wait for the game window to come back before aborting.
-            if not _check_window(session,target,timeout=15.0,allow_covered=True):
+            try:
+                ready = _check_window(session,target,timeout=15.0,allow_covered=True)
+            except RuntimeError:
+                # Still not foreground after the grace period: surface the
+                # engine's own message instead of an AttributeError on `child`.
+                raise exc from None
+            if not ready:
                 return ""
+    if child is None:
+        raise RuntimeError("未能启动小黄鸭引擎，请把原神切到最前面后重试。")
     with child:
         active = False
         metrics = None
