@@ -268,6 +268,44 @@ class WindowFullscreenDemotion(unittest.TestCase):
         self.assertIn("scale_skipped",kinds)
         self.assertIn("scale_restored",kinds)
 
+    def test_demoted_session_is_never_restarted_for_the_same_window(self):
+        """A demoted session must not read its own demotion as 'room again'.
+
+        The old check returned True whenever scaling was already off, so the
+        engine restarted forever: every restart saw scaler=0, asked whether the
+        window had room, was told yes because scaling was off, and restarted.
+        """
+        session=Session(validate(dict(scale_enabled=1,fg_backend=LOSSLESS,multiplier=2)))
+        full=self.geometry(2560,1440)
+        calls=[]
+
+        def lossless(s,target):
+            calls.append(dict(s.settings))
+            if len(calls)>5:
+                raise AssertionError("restart loop: _lossless called again")
+            return "ran once"
+
+        with patch.object(alt,"_check_window",return_value=True), \
+             patch.object(alt.win,"stop_requested",return_value=False), \
+             patch.object(alt.win,"window_geometry",return_value=full), \
+             patch.object(alt.win,"bounds",return_value=((0,0),(2560,1440))), \
+             patch.object(alt,"_lossless",side_effect=lossless):
+            self.assertEqual(alt.run(session,(10,42)),"ran once")
+        self.assertEqual(len(calls),1)
+        self.assertFalse(calls[0]["scale_enabled"])
+
+    def test_scaling_fits_answers_about_the_window_not_the_request(self):
+        """Turning the request off must not change the measured answer."""
+        session=Session(validate(dict(scale_enabled=1,fg_backend=LOSSLESS,multiplier=2)))
+        target=(10,42)
+        with patch.object(alt.win,"window_geometry",return_value=self.geometry(2560,1440)), \
+             patch.object(alt.win,"bounds",return_value=((0,0),(2560,1440))):
+            self.assertFalse(alt.scaling_fits(session,target))
+            session.settings=dict(session.settings,scale_enabled=0)
+            self.assertFalse(alt.scaling_fits(session,target))
+            with patch.object(alt.win,"window_geometry",return_value=self.geometry(1920,1080)):
+                self.assertTrue(alt.scaling_fits(session,target))
+
     def test_untrusted_download_fails_closed(self):
         with TemporaryDirectory() as tmp,patch.object(mp,"DIR",Path(tmp)):
             (Path(tmp)/"Magpie-v0.13.0-x64.zip").write_bytes(b"not Magpie")

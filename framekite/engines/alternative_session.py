@@ -79,9 +79,11 @@ def scaling_fits(session, target):
     at (or beyond) the monitor size is a no-op, but it must never stop frame
     generation: the two effects are chosen separately. Callers demote the
     request to frame-generation-only instead of aborting the session.
+
+    This answers a question about the window, never about the current request:
+    a demoted session still needs the real answer, or the demotion looks like
+    "there is room again" and the engine restarts forever.
     """
-    if not session.settings["scale_enabled"]:
-        return True
     hwnd,pid = target
     geom = win.window_geometry(hwnd,pid)
     if not geom:
@@ -260,6 +262,7 @@ def _lossless(session,target):
 def run(session,target):
     if _cancelled(session) or not _check_window(session,target):
         return ""
+    restarts = 0
     while True:
         if not scaling_fits(session,target):
             if not session.settings["fg_enabled"]:
@@ -285,6 +288,18 @@ def run(session,target):
         except _ScaleNow:
             # The window has room to grow again. Restart with scaling enabled
             # rather than asking the user to stop and reconnect.
+            if not scaling_fits(session,target):
+                # The window shrank back during the restart. Keeping the
+                # demotion is correct; looping again would just restart the
+                # engine forever.
+                continue
+            restarts += 1
+            if restarts > 3:
+                # A window that keeps changing must not spin the engine.
+                session.scale_requested = False
+                session.settings = dict(session.settings,scale_enabled=0)
+                session.events.put(dict(type="scale_skipped",reason="window_changing"))
+                continue
             session.settings = dict(session.settings,scale_enabled=1)
             session.events.put(dict(type="scale_restored"))
             if _cancelled(session):
