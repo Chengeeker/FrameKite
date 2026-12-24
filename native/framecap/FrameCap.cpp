@@ -69,7 +69,9 @@ namespace {
     constexpr int MISS_LIMIT = 300;
     constexpr DWORD RETRY_DELAY_MS = 200;
     // How often to check whether the engine reset the cap and put it back.
-    constexpr DWORD REASSERT_MS = 250;
+    // The engine rewrites the global once the world finishes loading, and a
+    // slower tick leaves the game running on its own cap long enough to notice.
+    constexpr DWORD REASSERT_MS = 100;
 
     void Publish(Status status) {
         if (g_shared) g_shared->status = static_cast<int32_t>(status);
