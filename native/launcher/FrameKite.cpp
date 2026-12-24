@@ -23,11 +23,41 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR args, int) {
     path.resize(count);
     const std::wstring root = path.substr(0, path.find_last_of(L'\\'));
     const auto app = root + L"\\app\\";
-    const auto python = app + L"runtime\\pythonw.exe";
-    const auto entry = app + L"FrameKite.pyw";
-    if (!file(python) || !file(entry) || !file(app + L"portable.json") ||
-        !file(app + L"runtime\\python314._pth") || !file(app + L"qt\\PySide6\\QtWidgets.pyd")) {
-        return fail(L"没有找到完整的程序文件。请右键 ZIP 选择“全部提取”，保留 app 文件夹，再打开 FrameKite.exe。");
+    // Two layouts share this binary: an extracted portable package keeps the
+    // program under app\, while a source checkout has FrameKite.pyw beside the
+    // launcher and uses the Python that is already installed.
+    const bool portable = file(app + L"portable.json");
+    std::wstring python;
+    std::wstring entry;
+    if (portable) {
+        python = app + L"runtime\\pythonw.exe";
+        entry = app + L"FrameKite.pyw";
+        if (!file(python) || !file(entry) || !file(app + L"runtime\\python314._pth") ||
+            !file(app + L"qt\\PySide6\\QtWidgets.pyd")) {
+            return fail(L"没有找到完整的程序文件。请右键 ZIP 选择“全部提取”，保留 app 文件夹，再打开 FrameKite.exe。");
+        }
+    } else {
+        entry = root + L"\\FrameKite.pyw";
+        if (!file(entry)) {
+            return fail(L"没有找到 FrameKite.pyw。请把本程序放在解压后的文件夹里，或按使用说明运行便携版。");
+        }
+        // A source checkout has no bundled interpreter, so look for the one
+        // installed on this machine. "pythonw.exe" alone is resolved through
+        // the usual search path by CreateProcessW.
+        const std::wstring candidates[] = {
+            app + L"runtime\\pythonw.exe",
+            root + L"\\runtime\\pythonw.exe",
+            L"pythonw.exe",
+        };
+        for (const auto& candidate : candidates) {
+            if (candidate == L"pythonw.exe" || file(candidate)) {
+                python = candidate;
+                break;
+            }
+        }
+        if (python.empty()) {
+            return fail(L"没有找到可用的 Python。请安装 Python 后重试，或使用便携版。");
+        }
     }
 
     // Do not inherit a Qt or Python installation from the parent process.
