@@ -523,6 +523,9 @@ class Panel(QWidget):
         self.compare_button = button("效果对比",self._compare_scalers,"compare")
         self.compare_button.setToolTip("对比实测的文字和图标样张，无需启动游戏。")
         heading.addWidget(self.compare_button)
+        self.builtin_scalers = button("内置库",self.open_scaler_library,"compare")
+        self.builtin_scalers.setToolTip("浏览已内置在 FrameKite 中的 MagpieFX 空间缩放着色器（免下载）。")
+        heading.addWidget(self.builtin_scalers)
         self.picture_scaler = button("",kind="compact")
         self.picture_scaler.setMenu(QMenu(self.picture_scaler))
         self.picture_scaler.menu().aboutToShow.connect(partial(self._scaler_menu,self.picture_scaler))
@@ -930,6 +933,15 @@ class Panel(QWidget):
         dark_bar(dialog)
         dialog.open()
 
+    def open_scaler_library(self):
+        """Open the categorized browser for built-in in-process MagpieFX shaders."""
+        from framekite.ui.qt_scaler_picker import ScalerPickerDialog
+        selected_map = {1: "cunny_fast", 2: "fsrcnnx", 3: "nis"}
+        current = selected_map.get(self.settings.get("mp_mode")) if self.settings.get("scale_enabled") else None
+        dialog = ScalerPickerDialog(self, selected_id=current)
+        dialog.setAttribute(Qt.WA_DeleteOnClose)
+        dialog.open()
+
     def _scaler_menu(self, owner=None):
         menu = (owner or self.scaler).menu()
         menu.clear()
@@ -937,17 +949,19 @@ class Panel(QWidget):
         last = None
         for key,value,name,description,_,_,enabled in self._scaler_choices():
             if key!=last:
-                if key=="mp_mode":
+                if key=="scale_mode":
+                    menu.addAction("内置引擎  ·  通用缩放").setEnabled(False)
+                elif key=="mp_mode":
                     menu.addSeparator()
-                    hint = "先关闭帧生成" if self.settings["fg_enabled"] else "仅缩放"
-                    menu.addAction(f"Magpie  ·  {hint}").setEnabled(False)
-                elif last=="mp_mode" and value==4:
-                    menu.addSeparator()
-                    menu.addAction("Magpie 实验性  ·  捕获帧时序重建").setEnabled(False)
+                    hint = "先关闭帧生成" if self.settings["fg_enabled"] else "内置免下载 · 仅缩放"
+                    menu.addAction(f"MagpieFX  ·  {hint}").setEnabled(False)
                 if key=="ls_scaler" and last is not None:
                     menu.addSeparator()
-                    menu.addAction("小黄鸭  ·  可配合 LSFG 4").setEnabled(False)
+                    menu.addAction("小黄鸭  ·  需本地安装，可配合 LSFG 4").setEnabled(False)
                 last = key
+            elif key=="mp_mode" and value==4:
+                menu.addSeparator()
+                menu.addAction("Magpie 实验性  ·  捕获帧时序重建").setEnabled(False)
             item = menu.addAction(f"{name}  ·  {description}")
             item.setEnabled(enabled)
             item.setCheckable(True)
