@@ -259,6 +259,10 @@ def package():
     if tools.is_file():
         (APP / "framekite" / "assets").mkdir(parents=True, exist_ok=True)
         shutil.copyfile(tools, APP / "framekite" / "assets" / "FrameKiteGameTools.dll")
+    magpiefx = WORK / "MagpieFxRuntime.dll"
+    if magpiefx.is_file():
+        (APP / "framekite" / "assets").mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(magpiefx, APP / "framekite" / "assets" / "MagpieFxRuntime.dll")
     extract_zip(DOWNLOADS / "python.zip", APP / "runtime")
     for group, names in qt_files().items():
         for name in names:
