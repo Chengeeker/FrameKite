@@ -936,9 +936,23 @@ class Panel(QWidget):
     def open_scaler_library(self):
         """Open the categorized browser for built-in in-process MagpieFX shaders."""
         from framekite.ui.qt_scaler_picker import ScalerPickerDialog
-        selected_map = {1: "cunny_fast", 2: "fsrcnnx", 3: "nis"}
-        current = selected_map.get(self.settings.get("mp_mode")) if self.settings.get("scale_enabled") else None
-        dialog = ScalerPickerDialog(self, selected_id=current)
+        id_to_mode = {"cunny_fast": 1, "fsrcnnx": 2, "nis": 3}
+        mode_to_id = {v: k for k, v in id_to_mode.items()}
+        current = mode_to_id.get(self.settings.get("mp_mode")) if self.settings.get("scale_enabled") else None
+
+        def select(effect_id):
+            mode = id_to_mode.get(effect_id)
+            if mode is None:
+                self.note("该着色器已内置，暂未绑定到快捷预设。", ACCENT)
+                return
+            if not self.settings.get("fg_enabled") and not self.session:
+                if not self.settings.get("scale_enabled"):
+                    self.change("scale_enabled", 1)
+                self.change("mp_mode", mode)
+            else:
+                self.note("先关闭帧生成并停止当前会话，再切换内置 MagpieFX 空间缩放。", WARM)
+
+        dialog = ScalerPickerDialog(self, selected_id=current, on_select=select)
         dialog.setAttribute(Qt.WA_DeleteOnClose)
         dialog.open()
 

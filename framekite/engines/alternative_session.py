@@ -15,6 +15,9 @@ from framekite.game.profiles import MAGPIE_SCALERS, magpie_mode, lossless_mode
 def preflight(s, *, refresh):
     engine.ensure_engine_available()
     if magpie_mode(s):
+        from framekite import magpiefx
+        if s["mp_mode"] in magpiefx.MP_MODE_EFFECT and magpiefx.available():
+            return
         magpie.check()
         magpie.idle()
     elif lossless_mode(s):
@@ -112,8 +115,38 @@ class _ScaleNow(Exception):
 
 
 def _magpie(session,target):
+    from framekite import magpiefx
     hwnd,pid = target
-    name = MAGPIE_SCALERS[session.settings["mp_mode"]]
+    mode = session.settings["mp_mode"]
+    name = MAGPIE_SCALERS[mode]
+    if mode in magpiefx.MP_MODE_EFFECT and magpiefx.available():
+        effect_id = magpiefx.MP_MODE_EFFECT[mode]
+        last = None
+        deadline = time.monotonic()+14
+        with magpiefx.LiveFx(effect_id, hwnd) as live:
+            while not _cancelled(session) and win.owner(hwnd)==pid:
+                now = time.monotonic()
+                active, out_w, out_h, err = live.status()
+                if err:
+                    raise RuntimeError(err)
+                source = win.window_geometry(hwnd,pid)
+                if active and source and out_w and out_h and win.user.GetForegroundWindow()==hwnd:
+                    state = (source[:2], (out_w, out_h))
+                    if state!=last:
+                        session.events.put(dict(type="alternative_active",name=name+" (内置)",hwnd=hwnd,
+                            source_pid=pid,worker_pid=os.getpid(),width=source.client_w,height=source.client_h,
+                            scaled_width=out_w,scaled_height=out_h))
+                        last = state
+                    deadline = now+12
+                elif win.user.GetForegroundWindow()!=hwnd or not source:
+                    deadline = now+12
+                    if last:
+                        session.events.put(dict(type="alternative_paused"))
+                        last = None
+                elif now>=deadline:
+                    raise RuntimeError("等待内置 MagpieFX 输出超时，请确认游戏使用窗口模式。")
+                session.cancel.wait(.12)
+        return f"{name} 内置缩放已停止。"
     last = None
     deadline = time.monotonic()+14
     with magpie.Worker(target,name) as child:

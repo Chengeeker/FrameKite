@@ -56,6 +56,7 @@ EFFECTS: tuple[EffectSpec, ...] = (
 )
 
 EFFECT_MAP = {spec.id: spec for spec in EFFECTS}
+MP_MODE_EFFECT = {1: "cunny_fast", 2: "fsrcnnx", 3: "nis"}
 
 
 def effect_path(effect_id: str) -> Path:
@@ -96,6 +97,19 @@ def _bind(dll: ctypes.CDLL) -> ctypes.CDLL:
     dll.MagpieFxParamName.restype = ctypes.c_char_p
     dll.MagpieFxParamDefault.argtypes = (ctypes.c_void_p, ctypes.c_uint32)
     dll.MagpieFxParamDefault.restype = ctypes.c_float
+    dll.MagpieFxLiveStart.argtypes = (
+        ctypes.c_char_p, ctypes.c_uint64, ctypes.c_uint32, ctypes.c_uint32,
+    )
+    dll.MagpieFxLiveStart.restype = ctypes.c_void_p
+    dll.MagpieFxLiveStop.argtypes = (ctypes.c_void_p,)
+    dll.MagpieFxLiveStop.restype = None
+    dll.MagpieFxLiveStatus.argtypes = (
+        ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint32),
+        ctypes.POINTER(ctypes.c_uint32), ctypes.POINTER(ctypes.c_uint32),
+    )
+    dll.MagpieFxLiveStatus.restype = ctypes.c_int
+    dll.MagpieFxLiveError.argtypes = (ctypes.c_void_p,)
+    dll.MagpieFxLiveError.restype = ctypes.c_char_p
     return dll
 
 
@@ -177,6 +191,55 @@ class FxSession:
     def close(self) -> None:
         if getattr(self, "_handle", None):
             self._dll.MagpieFxDestroy(self._handle)
+            self._handle = None
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        self.close()
+
+
+class LiveFx:
+    """Owns an in-process live scaling overlay session (no external Magpie.exe)."""
+
+    def __init__(self, effect_id: str, target_hwnd: int, out_w: int = 0, out_h: int = 0,
+                 dll: ctypes.CDLL | None = None):
+        if not target_hwnd:
+            raise ValueError("目标窗口句柄无效。")
+        shader = effect_path(effect_id)
+        if not shader.is_file():
+            raise FileNotFoundError(f"缺少内置缩放着色器：{shader}")
+        if dll is None:
+            if not RUNTIME_DLL.is_file():
+                raise FileNotFoundError(f"缺少内置缩放运行时：{RUNTIME_DLL}")
+            dll = _bind(ctypes.CDLL(str(RUNTIME_DLL)))
+        self._dll = dll
+        self._handle = dll.MagpieFxLiveStart(
+            str(shader).encode("utf-8"), int(target_hwnd), int(out_w), int(out_h),
+        )
+        if not self._handle:
+            raise RuntimeError(f"无法启动内置缩放会话：{effect_id}")
+        self.effect_id = effect_id
+
+    def status(self) -> tuple[bool, int, int, str]:
+        if not self._handle:
+            return False, 0, 0, ""
+        active = ctypes.c_uint32(0)
+        width = ctypes.c_uint32(0)
+        height = ctypes.c_uint32(0)
+        rc = self._dll.MagpieFxLiveStatus(
+            self._handle, ctypes.byref(active), ctypes.byref(width), ctypes.byref(height),
+        )
+        err = ""
+        if rc != 0:
+            raw = self._dll.MagpieFxLiveError(self._handle)
+            err = raw.decode("utf-8", "replace") if raw else "内置缩放运行失败"
+        return bool(active.value), int(width.value), int(height.value), err
+
+    def close(self) -> None:
+        if getattr(self, "_handle", None):
+            self._dll.MagpieFxLiveStop(self._handle)
             self._handle = None
 
     def __enter__(self):

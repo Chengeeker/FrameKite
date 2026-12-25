@@ -5,8 +5,11 @@
 #define NOMINMAX
 #include <windows.h>
 #include <d3d11.h>
+#include <dxgi1_2.h>
 #include <d3dcompiler.h>
 #include <wrl/client.h>
+#include <atomic>
+#include <thread>
 #include <vector>
 #include <string>
 #include <map>
@@ -21,7 +24,9 @@
 
 using Microsoft::WRL::ComPtr;
 #pragma comment(lib, "d3d11.lib")
+#pragma comment(lib, "dxgi.lib")
 #pragma comment(lib, "d3dcompiler.lib")
+#pragma comment(lib, "user32.lib")
 
 namespace {
 
@@ -745,7 +750,7 @@ extern "C" __declspec(dllexport) int MagpieFxResize(void* h, uint32_t inW, uint3
         td.Usage = D3D11_USAGE_DEFAULT;
         td.Width = t.width; td.Height = t.height;
         if (t.isInput) {
-            td.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+            td.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS;
         } else if (t.isOutput) {
             td.BindFlags = D3D11_BIND_UNORDERED_ACCESS;
         } else {
@@ -767,15 +772,10 @@ extern "C" __declspec(dllexport) int MagpieFxResize(void* h, uint32_t inW, uint3
     return 0;
 }
 
-extern "C" __declspec(dllexport) int MagpieFxRun(void* h, const void* rgbaPixels) {
-    if (!h) return 1;
-    auto* rt = static_cast<Runtime*>(h);
+static int RunPassesGpu(Runtime* rt) {
     TextureDesc* inTex = rt->FindTex("INPUT");
     TextureDesc* outTex = rt->FindTex("OUTPUT");
     if (!inTex || !inTex->tex || !outTex || !outTex->tex) return 2;
-    if (!rgbaPixels) return 3;
-    const size_t pitch = (size_t)rt->inW * 4;
-    rt->ctx->UpdateSubresource(inTex->tex.Get(), 0, nullptr, rgbaPixels, (UINT)pitch, 0);
 
     std::vector<ID3D11SamplerState*> samps;
     for (auto& st : rt->samplerStates) samps.push_back(st.Get());
@@ -783,7 +783,6 @@ extern "C" __declspec(dllexport) int MagpieFxRun(void* h, const void* rgbaPixels
     for (size_t pi = 0; pi < rt->passes.size(); ++pi) {
         const Pass& pass = rt->passes[pi];
         const bool isLast = (pi + 1 == rt->passes.size());
-        // Pass-local input size matches the first input texture of this pass.
         TextureDesc* firstIn = pass.inputs.empty() ? inTex : rt->FindTex(pass.inputs[0]);
         uint32_t curInW = firstIn->width, curInH = firstIn->height;
 
@@ -831,8 +830,20 @@ extern "C" __declspec(dllexport) int MagpieFxRun(void* h, const void* rgbaPixels
         rt->ctx->Dispatch(bx, by, 1);
         rt->ClearBindings();
     }
-    rt->ctx->Flush();
     return 0;
+}
+
+extern "C" __declspec(dllexport) int MagpieFxRun(void* h, const void* rgbaPixels) {
+    if (!h) return 1;
+    auto* rt = static_cast<Runtime*>(h);
+    TextureDesc* inTex = rt->FindTex("INPUT");
+    if (!inTex || !inTex->tex) return 2;
+    if (!rgbaPixels) return 3;
+    const size_t pitch = (size_t)rt->inW * 4;
+    rt->ctx->UpdateSubresource(inTex->tex.Get(), 0, nullptr, rgbaPixels, (UINT)pitch, 0);
+    int rc = RunPassesGpu(rt);
+    if (rc == 0) rt->ctx->Flush();
+    return rc;
 }
 
 extern "C" __declspec(dllexport) int MagpieFxReadback(void* h, void* outPixels) {
@@ -867,4 +878,286 @@ extern "C" __declspec(dllexport) float MagpieFxParamDefault(void* h, uint32_t i)
     auto* rt = static_cast<Runtime*>(h);
     if (i >= rt->params.size()) return 0;
     return rt->params[i].isInt ? (float)rt->params[i].iDef : rt->params[i].fDef;
+}
+
+// --- In-process live window scaler (IDXGIOutputDuplication + overlay swapchain) ---
+namespace {
+
+static const char* kLiveClass = "FrameKite.MagpieFx.Overlay";
+
+static LRESULT CALLBACK LiveWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+    if (msg == WM_NCHITTEST) return HTTRANSPARENT;
+    if (msg == WM_MOUSEACTIVATE) return MA_NOACTIVATE;
+    return DefWindowProcA(hwnd, msg, wp, lp);
+}
+
+static bool RegisterLiveClass() {
+    static std::atomic<bool> registered{false};
+    if (registered.load()) return true;
+    WNDCLASSEXA wc{};
+    wc.cbSize = sizeof(wc);
+    wc.lpfnWndProc = LiveWndProc;
+    wc.hInstance = GetModuleHandleW(nullptr);
+    wc.lpszClassName = kLiveClass;
+    if (RegisterClassExA(&wc) || GetLastError() == ERROR_CLASS_ALREADY_EXISTS) {
+        registered.store(true);
+        return true;
+    }
+    return false;
+}
+
+struct LiveSession {
+    std::string effectFile;
+    HWND target = nullptr;
+    uint32_t reqOutW = 0, reqOutH = 0;
+    std::atomic<bool> stop{false};
+    std::atomic<bool> active{false};
+    std::atomic<uint32_t> outW{0}, outH{0};
+    std::string error;
+    std::thread worker;
+};
+
+static void RunLiveThread(LiveSession* s) {
+    if (!RegisterLiveClass()) { s->error = "无法注册叠加层窗口类"; return; }
+    HMONITOR hmon = MonitorFromWindow(s->target, MONITOR_DEFAULTTOPRIMARY);
+    MONITORINFOEXA mi{};
+    mi.cbSize = sizeof(mi);
+    if (!GetMonitorInfoA(hmon, &mi)) { s->error = "无法读取目标显示器信息"; return; }
+    const int monX = mi.rcMonitor.left, monY = mi.rcMonitor.top;
+    const uint32_t monW = (uint32_t)(mi.rcMonitor.right - mi.rcMonitor.left);
+    const uint32_t monH = (uint32_t)(mi.rcMonitor.bottom - mi.rcMonitor.top);
+    const uint32_t dispW = s->reqOutW ? s->reqOutW : monW;
+    const uint32_t dispH = s->reqOutH ? s->reqOutH : monH;
+
+    ComPtr<ID3D11Device> dev;
+    ComPtr<ID3D11DeviceContext> ctx;
+    D3D_FEATURE_LEVEL fl{};
+    HRESULT hr = D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr,
+        D3D11_CREATE_DEVICE_BGRA_SUPPORT, nullptr, 0, D3D11_SDK_VERSION,
+        dev.GetAddressOf(), &fl, ctx.GetAddressOf());
+    if (FAILED(hr)) { s->error = "创建 D3D11 设备失败"; return; }
+
+    ComPtr<IDXGIDevice> dxgiDev;
+    if (FAILED(dev.As(&dxgiDev))) { s->error = "无法取得 DXGI 设备"; return; }
+    ComPtr<IDXGIAdapter> adapter;
+    if (FAILED(dxgiDev->GetAdapter(adapter.GetAddressOf()))) { s->error = "无法取得显卡适配器"; return; }
+    ComPtr<IDXGIFactory2> factory;
+    if (FAILED(adapter->GetParent(IID_PPV_ARGS(factory.GetAddressOf())))) { s->error = "无法取得 DXGI Factory"; return; }
+
+    ComPtr<IDXGIOutput> matchedOutput;
+    for (UINT i = 0;; ++i) {
+        ComPtr<IDXGIOutput> out;
+        if (FAILED(adapter->EnumOutputs(i, out.GetAddressOf()))) break;
+        DXGI_OUTPUT_DESC od{};
+        if (SUCCEEDED(out->GetDesc(&od)) && od.Monitor == hmon) {
+            matchedOutput = out;
+            break;
+        }
+    }
+    if (!matchedOutput) { s->error = "未找到目标显示器输出"; return; }
+    ComPtr<IDXGIOutput1> output1;
+    if (FAILED(matchedOutput.As(&output1))) { s->error = "显卡不支持 DXGI Output1"; return; }
+    ComPtr<IDXGIOutputDuplication> dup;
+    hr = output1->DuplicateOutput(dev.Get(), dup.GetAddressOf());
+    if (FAILED(hr)) { s->error = "启动桌面捕获失败（请确认游戏在窗口模式）"; return; }
+
+    HWND overlay = CreateWindowExA(
+        WS_EX_TOPMOST | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_LAYERED,
+        kLiveClass, "", WS_POPUP,
+        monX, monY, (int)dispW, (int)dispH,
+        nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
+    if (!overlay) { s->error = "创建输出叠加窗口失败"; return; }
+    SetLayeredWindowAttributes(overlay, 0, 255, LWA_ALPHA);
+    // Exclude our own overlay from Desktop Duplication (Windows 10 2004+).
+    SetWindowDisplayAffinity(overlay, 0x00000011);
+
+    void* fx = MagpieFxCreate(dev.Get(), s->effectFile.c_str());
+    if (!fx) { DestroyWindow(overlay); s->error = "创建 MagpieFX 实例失败"; return; }
+    if (MagpieFxCompile(fx) != 0) {
+        s->error = MagpieFxError(fx);
+        MagpieFxDestroy(fx);
+        DestroyWindow(overlay);
+        return;
+    }
+    auto* rt = static_cast<Runtime*>(fx);
+    TextureDesc* outTexDesc = rt->FindTex("OUTPUT");
+    const bool fixedTwoX = outTexDesc && !outTexDesc->widthExpr.empty() &&
+                           Upper(outTexDesc->widthExpr).find("* 2") != std::string::npos;
+
+    ComPtr<ID3D11ComputeShader> blitCs;
+    {
+        static const char* kBlitHlsl = R"(
+Texture2D<float4> Src : register(t0);
+RWTexture2D<float4> Dst : register(u0);
+[numthreads(16, 16, 1)]
+void main(uint3 tid : SV_DispatchThreadID) {
+    uint w, h; Dst.GetDimensions(w, h);
+    if (tid.x < w && tid.y < h) Dst[tid.xy] = Src[tid.xy];
+}
+)";
+        ComPtr<ID3DBlob> csBlob, csErr;
+        if (FAILED(D3DCompile(kBlitHlsl, strlen(kBlitHlsl), "blit.hlsl", nullptr, nullptr, "main", "cs_5_0",
+                              D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, csBlob.GetAddressOf(), csErr.GetAddressOf())) ||
+            FAILED(dev->CreateComputeShader(csBlob->GetBufferPointer(), csBlob->GetBufferSize(), nullptr, blitCs.GetAddressOf()))) {
+            MagpieFxDestroy(fx);
+            DestroyWindow(overlay);
+            s->error = "编译捕获转换着色器失败";
+            return;
+        }
+    }
+
+    ComPtr<IDXGISwapChain1> swap;
+    uint32_t curInW = 0, curInH = 0, curOutW = 0, curOutH = 0;
+    ComPtr<ID3D11Texture2D> capTex;
+    ComPtr<ID3D11ShaderResourceView> capSrv;
+    DXGI_FORMAT capFmt = DXGI_FORMAT_UNKNOWN;
+    bool shown = false;
+
+    while (!s->stop.load() && IsWindow(s->target)) {
+        MSG msg;
+        while (PeekMessageA(&msg, overlay, 0, 0, PM_REMOVE)) {
+            TranslateMessage(&msg);
+            DispatchMessageA(&msg);
+        }
+        if (GetForegroundWindow() != s->target) {
+            if (shown) { ShowWindow(overlay, SW_HIDE); shown = false; s->active.store(false); }
+            Sleep(25);
+            continue;
+        }
+        RECT rc{};
+        if (!GetClientRect(s->target, &rc)) { Sleep(25); continue; }
+        POINT tl{rc.left, rc.top};
+        ClientToScreen(s->target, &tl);
+        uint32_t iw = (uint32_t)std::max(0L, rc.right - rc.left);
+        uint32_t ih = (uint32_t)std::max(0L, rc.bottom - rc.top);
+        if (iw < 64 || ih < 64) { Sleep(25); continue; }
+
+        uint32_t ow = fixedTwoX ? (iw * 2) : dispW;
+        uint32_t oh = fixedTwoX ? (ih * 2) : dispH;
+        if (iw != curInW || ih != curInH || ow != curOutW || oh != curOutH) {
+            if (MagpieFxResize(fx, iw, ih, ow, oh) != 0) {
+                s->error = MagpieFxError(fx);
+                break;
+            }
+            swap.Reset();
+            DXGI_SWAP_CHAIN_DESC1 scd{};
+            scd.Width = ow; scd.Height = oh;
+            scd.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+            scd.SampleDesc.Count = 1;
+            scd.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
+            scd.BufferCount = 2;
+            scd.Scaling = DXGI_SCALING_STRETCH;
+            scd.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
+            if (FAILED(factory->CreateSwapChainForHwnd(dev.Get(), overlay, &scd, nullptr, nullptr, swap.GetAddressOf()))) {
+                s->error = "创建交换链失败";
+                break;
+            }
+            capTex.Reset();
+            capSrv.Reset();
+            capFmt = DXGI_FORMAT_UNKNOWN;
+            curInW = iw; curInH = ih; curOutW = ow; curOutH = oh;
+            s->outW.store(ow); s->outH.store(oh);
+        }
+
+        if (!shown) {
+            SetWindowPos(overlay, HWND_TOPMOST, monX, monY, (int)dispW, (int)dispH,
+                         SWP_NOACTIVATE | SWP_SHOWWINDOW);
+            shown = true;
+        }
+
+        DXGI_OUTDUPL_FRAME_INFO fi{};
+        ComPtr<IDXGIResource> res;
+        hr = dup->AcquireNextFrame(16, &fi, res.GetAddressOf());
+        if (hr == DXGI_ERROR_WAIT_TIMEOUT) continue;
+        if (FAILED(hr)) { Sleep(10); continue; }
+
+        ComPtr<ID3D11Texture2D> desktopTex;
+        bool captured = false;
+        if (SUCCEEDED(res.As(&desktopTex))) {
+            D3D11_TEXTURE2D_DESC dd{};
+            desktopTex->GetDesc(&dd);
+            int sx = std::max(0, (int)tl.x - monX);
+            int sy = std::max(0, (int)tl.y - monY);
+            UINT copyW = std::min(iw, monW > (UINT)sx ? monW - (UINT)sx : 0u);
+            UINT copyH = std::min(ih, monH > (UINT)sy ? monH - (UINT)sy : 0u);
+            if (copyW > 0 && copyH > 0) {
+                if (!capTex || capFmt != dd.Format) {
+                    capTex.Reset();
+                    capSrv.Reset();
+                    D3D11_TEXTURE2D_DESC cd{};
+                    cd.Width = iw; cd.Height = ih; cd.MipLevels = 1; cd.ArraySize = 1;
+                    cd.Format = dd.Format; cd.SampleDesc.Count = 1;
+                    cd.Usage = D3D11_USAGE_DEFAULT; cd.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+                    if (SUCCEEDED(dev->CreateTexture2D(&cd, nullptr, capTex.GetAddressOf())) &&
+                        SUCCEEDED(dev->CreateShaderResourceView(capTex.Get(), nullptr, capSrv.GetAddressOf()))) {
+                        capFmt = dd.Format;
+                    }
+                }
+                if (capTex && capSrv) {
+                    D3D11_BOX box{(UINT)sx, (UINT)sy, 0, (UINT)sx + copyW, (UINT)sy + copyH, 1};
+                    ctx->CopySubresourceRegion(capTex.Get(), 0, 0, 0, 0, desktopTex.Get(), 0, &box);
+                    ID3D11ShaderResourceView* cSrv = capSrv.Get();
+                    ID3D11UnorderedAccessView* inUav = rt->FindTex("INPUT")->uav.Get();
+                    UINT uavCount = (UINT)-1;
+                    ctx->CSSetShaderResources(0, 1, &cSrv);
+                    ctx->CSSetUnorderedAccessViews(0, 1, &inUav, &uavCount);
+                    ctx->CSSetShader(blitCs.Get(), nullptr, 0);
+                    ctx->Dispatch((iw + 15) / 16, (ih + 15) / 16, 1);
+                    rt->ClearBindings();
+                    captured = true;
+                }
+            }
+        }
+        dup->ReleaseFrame();
+
+        if (captured && RunPassesGpu(rt) == 0) {
+            ComPtr<ID3D11Texture2D> back;
+            if (SUCCEEDED(swap->GetBuffer(0, IID_PPV_ARGS(back.GetAddressOf())))) {
+                ctx->CopyResource(back.Get(), rt->FindTex("OUTPUT")->tex.Get());
+                swap->Present(0, 0);
+                s->active.store(true);
+            }
+        }
+    }
+
+    s->active.store(false);
+    MagpieFxDestroy(fx);
+    DestroyWindow(overlay);
+}
+
+} // namespace
+
+extern "C" __declspec(dllexport) void* MagpieFxLiveStart(const char* effectFile, uint64_t targetHwnd,
+                                                         uint32_t outW, uint32_t outH) {
+    if (!effectFile || !targetHwnd) return nullptr;
+    auto* s = new LiveSession();
+    s->effectFile = effectFile;
+    s->target = reinterpret_cast<HWND>(static_cast<uintptr_t>(targetHwnd));
+    s->reqOutW = outW;
+    s->reqOutH = outH;
+    s->worker = std::thread(RunLiveThread, s);
+    return s;
+}
+
+extern "C" __declspec(dllexport) void MagpieFxLiveStop(void* h) {
+    if (!h) return;
+    auto* s = static_cast<LiveSession*>(h);
+    s->stop.store(true);
+    if (s->worker.joinable()) s->worker.join();
+    delete s;
+}
+
+extern "C" __declspec(dllexport) int MagpieFxLiveStatus(void* h, uint32_t* outActive,
+                                                        uint32_t* outWidth, uint32_t* outHeight) {
+    if (!h) return 1;
+    auto* s = static_cast<LiveSession*>(h);
+    if (outActive) *outActive = s->active.load() ? 1u : 0u;
+    if (outWidth) *outWidth = s->outW.load();
+    if (outHeight) *outHeight = s->outH.load();
+    return s->error.empty() ? 0 : 2;
+}
+
+extern "C" __declspec(dllexport) const char* MagpieFxLiveError(void* h) {
+    if (!h) return "null handle";
+    return static_cast<LiveSession*>(h)->error.c_str();
 }
